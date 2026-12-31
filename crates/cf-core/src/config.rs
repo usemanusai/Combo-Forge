@@ -324,6 +324,12 @@ impl Config {
         Ok(cfg)
     }
 
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = toml::to_string_pretty(self)
+            .map_err(|e| CfError::Config(format!("serialize config: {e}")))?;
+        crate::util::atomic_write(path, text.as_bytes())
+    }
+
     pub fn load_or_default(explicit: Option<&Path>) -> Result<Config> {
         match explicit {
             Some(p) => Config::load(p),
@@ -474,5 +480,18 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.archive.include_globs, vec!["Two Words.txt", "Data/*.CSV"]);
         assert_eq!(cfg.archive.exclude_globs, vec!["skip me.txt", "Other.txt"]);
+    }
+
+    #[test]
+    fn config_save_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("combo-forge.toml");
+        let mut cfg = Config::default();
+        cfg.pipeline.workers = 3;
+        cfg.server.preferred_port = 25000;
+        cfg.save(&p).unwrap();
+        let loaded = Config::load(&p).unwrap();
+        assert_eq!(loaded.pipeline.workers, 3);
+        assert_eq!(loaded.server.preferred_port, 25000);
     }
 }
