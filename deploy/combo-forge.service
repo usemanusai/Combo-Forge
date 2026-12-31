@@ -1,0 +1,20 @@
+[Unit]
+Description=combo-forge Telegram live pipeline
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/combo-forge
+ExecStart=/opt/combo-forge/combo-forge --config /etc/combo-forge/config.toml bot
+Restart=always
+RestartSec=5
+Environment=COMBO_FORGE_LOG=info
+LimitNOFILE=1048576
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/combo-forge /etc/combo-forge
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target

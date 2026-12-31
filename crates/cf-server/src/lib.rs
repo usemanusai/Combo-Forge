@@ -1,0 +1,184 @@
+use axum::extract::{Path as AxPath, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use cf_core::config::Config;
+use cf_core::ports::pick_free_port;
+use cf_core::{CfError, Result};
+use cf_pipeline::runner::run_once;
+use cf_pipeline::RunRequest;
+use cf_store::Store;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+pub struct ServerState {
+    pub cfg: Arc<Config>,
+    pub store: Arc<Store>,
+    pub cancel: Arc<AtomicBool>,
+    pub port: u16,
+}
+
+fn check_auth(st: &ServerState, headers: &HeaderMap) -> std::result::Result<(), StatusCode> {
+    match &st.cfg.server.token {
+        None => Ok(()),
+        Some(tok) => {
+            let got = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.strip_prefix("Bearer ").unwrap_or(v).to_string());
+            match got {
+                Some(g) if g == *tok => Ok(()),
+                _ => Err(StatusCode::UNAUTHORIZED),
+            }
+        }
+    }
+}
+
+async fn health(State(st): State<Arc<ServerState>>) -> Json<Value> {
+    Json(json!({"status": "ok", "version": cf_core::VERSION, "port": st.port}))
+}
+
+async fn api_status(State(st): State<Arc<ServerState>>, headers: HeaderMap) -> std::result::Result<Json<Value>, StatusCode> {
+    check_auth(&st, &headers)?;
+    let (pending, done, failed) = st.store.inbox_counts().unwrap_or((0, 0, 0));
+    let creds = st.store.total_credentials().unwrap_or(0);
+    let runs = st.store.total_runs().unwrap_or(0);
+    let last = st.store.runs(5).unwrap_or_default();
+    Ok(Json(json!({
+        "pending_inbox": pending,
+        "inbox_done": done,
+        "inbox_failed": failed,
+        "credentials": creds,
+        "runs": runs,
+        "last_runs": last,
+    })))
+}
+
+async fn api_runs(
+    State(st): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> std::result::Result<Json<Value>, StatusCode> {
+    check_auth(&st, &headers)?;
+    let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(20);
+    let runs = st.store.runs(limit).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({"runs": runs})))
+}
+
+async fn api_run_detail(
+    State(st): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    AxPath(id): AxPath<i64>,
+) -> std::result::Result<Json<Value>, StatusCode> {
+    check_auth(&st, &headers)?;
+    let runs = st.store.runs(1000).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let run = runs.into_iter().find(|r| r.id == id).ok_or(StatusCode::NOT_FOUND)?;
+    let creds = st
+        .store
+        .query_credentials(10_000, 0, None)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows: Vec<Value> = creds
+        .into_iter()
+        .filter(|c| c.run_id == id)
+        .map(|c| json!({"login": c.login, "password": c.password, "strength": c.strength}))
+        .collect();
+    Ok(Json(json!({"run": run, "credentials": rows})))
+}
+
+async fn api_credentials(
+    State(st): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> std::result::Result<Json<Value>, StatusCode> {
+    check_auth(&st, &headers)?;
+    let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(100);
+    let offset = q.get("offset").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let needle = q.get("q").map(|s| s.as_str());
+    let rows = st
+        .store
+        .query_credentials(limit, offset, needle)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({"count": rows.len(), "credentials": rows})))
+}
+
+#[derive(Deserialize)]
+struct RunBody {
+    inputs: Vec<String>,
+    label: Option<String>,
+    output: Option<String>,
+}
+
+async fn api_run(
+    State(st): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(body): Json<RunBody>,
+) -> std::result::Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&st, &headers).map_err(|c| (c, Json(json!({"error": "unauthorized"}))))?;
+    if body.inputs.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "inputs is required"}))));
+    }
+    st.cancel.store(false, std::sync::atomic::Ordering::SeqCst);
+    let label = body.label.unwrap_or_else(|| "api-run".to_string());
+    let req = RunRequest {
+        label: label.clone(),
+        inputs: body.inputs,
+        output: body.output.map(std::path::PathBuf::from),
+        format: None,
+        resume: false,
+        record_store: true,
+        cancelled_out: None,
+    };
+    let cfg = st.cfg.clone();
+    let store = st.store.clone();
+    let joined = tokio::task::spawn_blocking(move || run_once(cfg, Some(store), req, None)).await;
+    match joined {
+        Ok(Ok(rep)) => Ok(Json(json!({
+            "ok": true,
+            "run_id": rep.run_id,
+            "label": rep.label,
+            "output_lines": rep.stats.output_lines,
+            "input_lines": rep.stats.total_input,
+            "duplicates_removed": rep.stats.duplicates_removed,
+            "elapsed_ms": rep.stats.elapsed_ms,
+        }))),
+        Ok(Err(e)) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
+    }
+}
+
+async fn api_cancel(State(st): State<Arc<ServerState>>, headers: HeaderMap) -> std::result::Result<Json<Value>, StatusCode> {
+    check_auth(&st, &headers)?;
+    st.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(Json(json!({"ok": true, "cancel": true})))
+}
+
+pub async fn serve(cfg: Arc<Config>) -> Result<u16> {
+    let store = Store::open(&cfg.store.path)?;
+    let port = pick_free_port(cfg.server.preferred_port)?;
+    let state = Arc::new(ServerState {
+        cfg: cfg.clone(),
+        store,
+        cancel: Arc::new(AtomicBool::new(false)),
+        port,
+    });
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/api/status", get(api_status))
+        .route("/api/runs", get(api_runs))
+        .route("/api/runs/{id}", get(api_run_detail))
+        .route("/api/credentials", get(api_credentials))
+        .route("/api/run", post(api_run))
+        .route("/api/cancel", post(api_cancel))
+        .with_state(state);
+    let addr = format!("{}:{}", cfg.server.host, port);
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .map_err(|e| CfError::Server(format!("bind {addr}: {e}")))?;
+    let actual = listener.local_addr().map_err(|e| CfError::Server(e.to_string()))?.port();
+    tracing::info!("combo-forge api listening on http://{}:{}", cfg.server.host, actual);
+    axum::serve(listener, app).await.map_err(|e| CfError::Server(e.to_string()))?;
+    Ok(actual)
+}

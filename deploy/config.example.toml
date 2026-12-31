@@ -1,0 +1,83 @@
+# combo-forge configuration (all keys optional — defaults shown)
+
+[pipeline]
+workers = 8
+queue_depth = 64
+batch_lines = 4096
+sort_chunk_lines = 1000000
+checkpoint_every_files = 1
+deduplicate = true
+dedupe_mode = "exact"            # exact | ci | login | login-ci | fold
+dedupe_backend = "memory"        # memory | sqlite | bloom
+duplicate_policy = "first"       # first | last
+email_variants = false
+filter_noise = false
+noise_keywords = "chrome, edge, firefox, :?, [], t.me/, application, browser, cloud, none, fail"
+strip_url_prefix = false
+delimiter = "auto"               # auto | colon | pipe | tab | semicolon | comma
+allow_space_pairs = true
+filter_domains = ""
+allow_domains = ""
+allow_source = ""
+block_source = ""
+min_len = 0
+max_len = 0
+min_pw_len = 1
+max_pw_len = 0
+require_digit = false
+require_upper = false
+require_symbol = false
+min_strength = 0
+max_strength = 100
+sort = "keep"                    # keep | length_asc | length_desc | alpha | provider | strength_asc | strength_desc | shuffle
+limit = 0
+sample = 0
+seed = 0
+bloom_expected = 20000000
+bloom_bits_per_entry = 12
+
+[archive]
+auto_extract = true
+max_depth = 6
+max_entries = 2000000
+max_expanded_bytes = 429496729600
+max_single_file_bytes = 68719476736
+temp_dir = ""
+keep_extracted = false
+external_timeout_secs = 7200
+skip_binary = true
+include_globs = ""
+exclude_globs = ""
+
+[output]
+path = ""
+format = ""                      # txt | csv | json | jsonl | sqlite | html
+chunk_lines = 0
+report_path = ""
+html_preview_lines = 500
+write_checkpoint = true
+sqlite_table = "credentials"
+
+[store]
+path = "combo_forge.sqlite3"
+record_credentials = true
+history_limit = 500
+
+[telegram]
+token = ""
+allowed_chat_ids = ""
+spool_dir = "combo_forge_spool"
+interval_secs = 300
+mode = "both"                    # live | interval | both
+max_file_bytes = 4294967296
+reply_on_finish = true
+process_text_messages = true
+
+[server]
+host = "127.0.0.1"
+preferred_port = 27431
+token = ""
+
+[logging]
+level = "info"
+json = false
