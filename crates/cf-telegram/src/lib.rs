@@ -44,6 +44,12 @@ fn effective_mode(state: &BotState) -> TgMode {
 }
 
 pub async fn run_bot(cfg: Arc<Config>) -> Result<()> {
+    let never = Arc::new(AtomicBool::new(false));
+    run_bot_until(cfg, never).await
+}
+
+/// Run the Telegram bot until `stop` becomes true (or Ctrl-C is received).
+pub async fn run_bot_until(cfg: Arc<Config>, stop: Arc<AtomicBool>) -> Result<()> {
     let token = cfg
         .telegram
         .token
@@ -77,12 +83,22 @@ pub async fn run_bot(cfg: Arc<Config>) -> Result<()> {
     });
 
     let handler = Update::filter_message().endpoint(on_message);
-    Dispatcher::builder(bot, handler)
+    let mut dispatcher = Dispatcher::builder(bot, handler)
         .dependencies(teloxide::dptree::deps![state])
         .enable_ctrlc_handler()
-        .build()
-        .dispatch()
-        .await;
+        .build();
+    let dispatch = dispatcher.dispatch();
+    let stop_watch = async move {
+        while !stop.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    };
+    tokio::select! {
+        _ = dispatch => {}
+        _ = stop_watch => {
+            tracing::info!("telegram bot stop requested");
+        }
+    }
     worker.abort();
     Ok(())
 }

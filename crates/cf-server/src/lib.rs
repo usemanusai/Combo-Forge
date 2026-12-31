@@ -189,6 +189,18 @@ async fn api_cancel(State(st): State<Arc<ServerState>>, headers: HeaderMap) -> s
     }
 }
 
+fn build_router(state: Arc<ServerState>) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/api/status", get(api_status))
+        .route("/api/runs", get(api_runs))
+        .route("/api/runs/{id}", get(api_run_detail))
+        .route("/api/credentials", get(api_credentials))
+        .route("/api/run", post(api_run))
+        .route("/api/cancel", post(api_cancel))
+        .with_state(state)
+}
+
 pub async fn serve(cfg: Arc<Config>) -> Result<u16> {
     let store = Store::open(&cfg.store.path)?;
     let port = pick_free_port_on(&cfg.server.host, cfg.server.preferred_port)?;
@@ -198,15 +210,7 @@ pub async fn serve(cfg: Arc<Config>) -> Result<u16> {
         active: AsyncMutex::new(None),
         port,
     });
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/api/status", get(api_status))
-        .route("/api/runs", get(api_runs))
-        .route("/api/runs/{id}", get(api_run_detail))
-        .route("/api/credentials", get(api_credentials))
-        .route("/api/run", post(api_run))
-        .route("/api/cancel", post(api_cancel))
-        .with_state(state);
+    let app = build_router(state);
     let addr = format!("{}:{}", cfg.server.host, port);
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -215,4 +219,102 @@ pub async fn serve(cfg: Arc<Config>) -> Result<u16> {
     tracing::info!("combo-forge api listening on http://{}:{}", cfg.server.host, actual);
     axum::serve(listener, app).await.map_err(|e| CfError::Server(e.to_string()))?;
     Ok(actual)
+}
+
+/// Handle to an API server running on its own thread. Dropping or calling
+/// [`ServerHandle::stop`] triggers a graceful shutdown.
+pub struct ServerHandle {
+    pub host: String,
+    pub port: u16,
+    stop: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ServerHandle {
+    pub fn url(&self) -> String {
+        format!("http://{}:{}", self.host, self.port)
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.join.as_ref().map(|j| !j.is_finished()).unwrap_or(false)
+    }
+}
+
+impl Drop for ServerHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Bind the API server on a free port and serve it on a dedicated thread.
+/// Returns once the listener is bound and the router is ready to accept.
+pub fn spawn_server(cfg: Arc<Config>) -> Result<ServerHandle> {
+    let store = Store::open(&cfg.store.path)?;
+    let port = pick_free_port_on(&cfg.server.host, cfg.server.preferred_port)?;
+    let addr = format!("{}:{}", cfg.server.host, port);
+    let std_listener = std::net::TcpListener::bind(&addr)
+        .map_err(|e| CfError::Server(format!("bind {addr}: {e}")))?;
+    std_listener
+        .set_nonblocking(true)
+        .map_err(|e| CfError::Server(format!("nonblocking {addr}: {e}")))?;
+    let actual = std_listener
+        .local_addr()
+        .map_err(|e| CfError::Server(e.to_string()))?
+        .port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let cfg_thread = cfg.clone();
+    let host = cfg.server.host.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<u16>>();
+    let join = std::thread::Builder::new()
+        .name("cf-server".into())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    let _ = tx.send(Err(CfError::Server(format!("runtime: {e}"))));
+                    return;
+                }
+            };
+            rt.block_on(async move {
+                let listener = match tokio::net::TcpListener::from_std(std_listener) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        let _ = tx.send(Err(CfError::Server(format!("listener: {e}"))));
+                        return;
+                    }
+                };
+                let state = Arc::new(ServerState {
+                    cfg: cfg_thread.clone(),
+                    store,
+                    active: AsyncMutex::new(None),
+                    port: actual,
+                });
+                let app = build_router(state);
+                tracing::info!("combo-forge api listening on http://{}:{}", cfg_thread.server.host, actual);
+                let _ = tx.send(Ok(actual));
+                let stop_loop = stop_thread.clone();
+                let shutdown = async move {
+                    while !stop_loop.load(Ordering::SeqCst) {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                };
+                if let Err(e) = axum::serve(listener, app).with_graceful_shutdown(shutdown).await {
+                    tracing::error!("api server stopped with error: {e}");
+                }
+            });
+        })
+        .map_err(|e| CfError::Server(format!("spawn server thread: {e}")))?;
+    match rx.recv() {
+        Ok(Ok(port)) => Ok(ServerHandle { host, port, stop, join: Some(join) }),
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(CfError::Server(format!("server thread exited: {e}"))),
+    }
 }

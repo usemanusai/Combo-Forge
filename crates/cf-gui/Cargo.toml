@@ -1,0 +1,36 @@
+[package]
+name = "cf-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "cf_gui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "combo-forge-gui"
+path = "src/main.rs"
+
+[dependencies]
+cf-core = { path = "../cf-core" }
+cf-parse = { path = "../cf-parse" }
+cf-archive = { path = "../cf-archive" }
+cf-store = { path = "../cf-store" }
+cf-pipeline = { path = "../cf-pipeline" }
+cf-telegram = { path = "../cf-telegram" }
+cf-server = { path = "../cf-server" }
+eframe.workspace = true
+egui_extras.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
