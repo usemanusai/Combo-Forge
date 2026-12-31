@@ -1,6 +1,6 @@
 use cf_core::config::Config;
 use cf_core::model::{DedupeBackend, DedupeMode, DuplicatePolicy, OutputFormat, SortMode};
-use cf_core::ports::pick_free_port;
+use cf_core::ports::pick_free_port_on;
 use cf_core::util::human_bytes;
 use cf_core::Result;
 use cf_pipeline::report::render_text_report;
@@ -8,7 +8,7 @@ use cf_pipeline::runner::run_once;
 use cf_pipeline::{ProgressSnapshot, RunRequest};
 use cf_store::Store;
 use clap::{Args, Parser, Subcommand};
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -246,29 +246,34 @@ fn run_cmd(cfg: Config, a: &RunArgs, resume: bool) -> Result<()> {
     let mut cfg = cfg;
     apply_args(&mut cfg, a)?;
     let mut inputs = a.inputs.clone();
+    let mut stdin_guard: Option<tempfile::NamedTempFile> = None;
     if inputs.is_empty() {
         if std::io::stdin().is_terminal() {
             return Err(cf_core::CfError::Config(
                 "no inputs: pass files/dirs/globs or pipe data on stdin".into(),
             ));
         }
-        let mut buf = Vec::new();
-        std::io::stdin().read_to_end(&mut buf)?;
         let tmp_dir = cfg
             .archive
             .temp_dir
             .clone()
             .unwrap_or_else(std::env::temp_dir);
         std::fs::create_dir_all(&tmp_dir)?;
-        let p = tmp_dir.join(format!("combo-forge-stdin-{}.txt", std::process::id()));
-        std::fs::write(&p, &buf)?;
-        inputs.push(p.to_string_lossy().to_string());
+        let mut tmp = tempfile::Builder::new()
+            .prefix("combo-forge-stdin-")
+            .suffix(".txt")
+            .tempfile_in(&tmp_dir)?;
+        std::io::copy(&mut std::io::stdin(), &mut tmp)?;
+        tmp.flush()?;
+        inputs.push(tmp.path().to_string_lossy().to_string());
+        stdin_guard = Some(tmp);
     }
     let store = if a.no_store { None } else { Some(Store::open(&cfg.store.path)?) };
     let label = inputs
         .first()
         .map(|s| std::path::Path::new(s).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| s.clone()))
         .unwrap_or_else(|| "dataset".to_string());
+    let report_to_stderr = cfg.output.path.is_none();
     let req = RunRequest {
         label: label.clone(),
         inputs,
@@ -280,12 +285,18 @@ fn run_cmd(cfg: Config, a: &RunArgs, resume: bool) -> Result<()> {
     };
     let report = run_once(Arc::new(cfg), store, req, make_progress(a.quiet))?;
     if !a.quiet {
-        if a.json {
-            println!("{}", serde_json::to_string_pretty(&report.stats)?);
+        let text = if a.json {
+            serde_json::to_string_pretty(&report.stats)?
         } else {
-            println!("{}", render_text_report(&report.stats, &report.label));
+            render_text_report(&report.stats, &report.label)
+        };
+        if report_to_stderr {
+            eprintln!("{text}");
+        } else {
+            println!("{text}");
         }
     }
+    drop(stdin_guard);
     Ok(())
 }
 
@@ -386,7 +397,7 @@ fn main() -> anyhow::Result<()> {
         }
         Cmd::Ports { preferred } => {
             let p = preferred.unwrap_or(cfg.server.preferred_port);
-            let chosen = pick_free_port(p)?;
+            let chosen = pick_free_port_on(&cfg.server.host, p)?;
             println!("preferred={p} chosen={chosen} reserved={}", cf_core::ports::is_reserved(chosen));
         }
         Cmd::History { limit } => {

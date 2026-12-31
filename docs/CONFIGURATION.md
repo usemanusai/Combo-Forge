@@ -1,6 +1,8 @@
 # Configuration
 
-Lookup order: --config path -> ./combo-forge.toml -> COMBO_FORGE_CONFIG -> defaults.
+Lookup order: `--config path` -> `COMBO_FORGE_CONFIG` -> `./combo-forge.toml` -> defaults.
+`COMBO_FORGE_CONFIG` takes precedence over the local file; if it points at a missing
+file, startup uses defaults rather than falling back to `./combo-forge.toml`.
 Every key is optional; see deploy/config.example.toml.
 
 ## Environment overrides
@@ -12,17 +14,25 @@ Every key is optional; see deploy/config.example.toml.
 - COMBO_FORGE_PORT
 - COMBO_FORGE_API_TOKEN
 - COMBO_FORGE_TG_TOKEN (or TELOXIDE_TOKEN)
-- COMBO_FORGE_TG_CHATS
+- COMBO_FORGE_TG_CHATS (comma-separated chat ids; any malformed entry is a startup error)
 - COMBO_FORGE_TG_INTERVAL
 - COMBO_FORGE_TG_MODE
 - COMBO_FORGE_TG_SPOOL
 
-Domain/keyword/glob lists accept a comma/space string or a TOML array.
+Domain/keyword lists accept a comma/space string or a TOML array. Glob lists
+(`archive.include_globs`, `archive.exclude_globs`) preserve each array element
+verbatim, including spaces and letter case.
 Regex fields (include_re, exclude_re, custom_regex) are validated when the Parser
 is built; bad patterns fail fast with a named error.
 
 ## Notes
-- min_len / max_len / min_strength / max_strength use Option semantics in Rust;
-  in TOML 0 means "unset" only for sample/limit (see emitter).
-- min_pw_len default 1, max_pw_len unset.
+- `sample` and `limit` are optional: omit them to disable sampling/limiting.
+  Zero does not mean unset — `sample = 0` samples one item and `limit = 0`
+  suppresses output.
+- `min_len` / `max_len` / `min_strength` / `max_strength` are optional; omit them
+  to disable the bound.
+- `min_pw_len` default 1, `max_pw_len` unset.
+- Domain filters (`filter_domains`, `allow_domains`) match the domain part after
+  `@` of the original login. Generated email variants (`email_variants = true`)
+  are not re-filtered against these lists.
 - worker count clamped to 1..=32, default = CPU cores.

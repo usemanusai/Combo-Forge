@@ -307,54 +307,90 @@ impl Store {
     }
 
     pub fn query_credentials(&self, limit: usize, offset: usize, needle: Option<&str>) -> Result<Vec<CredRow>> {
+        self.query_credentials_scoped(None, limit, offset, needle)
+    }
+
+    pub fn query_credentials_by_run(
+        &self,
+        run_id: i64,
+        limit: usize,
+        offset: usize,
+        needle: Option<&str>,
+    ) -> Result<Vec<CredRow>> {
+        self.query_credentials_scoped(Some(run_id), limit, offset, needle)
+    }
+
+    fn query_credentials_scoped(
+        &self,
+        run_id: Option<i64>,
+        limit: usize,
+        offset: usize,
+        needle: Option<&str>,
+    ) -> Result<Vec<CredRow>> {
         let c = self.lock();
-        let mut out = Vec::new();
-        match needle {
-            Some(q) if !q.is_empty() => {
-                let pat = format!("%{}%", q.replace('%', "").replace('_', ""));
-                let mut stmt = c
-                    .prepare("SELECT id, run_id, login, password, provider, strength, source FROM credentials WHERE login LIKE ?1 OR password LIKE ?1 ORDER BY id DESC LIMIT ?2 OFFSET ?3")
-                    .map_err(|e| CfError::Store(e.to_string()))?;
-                let rows = stmt
-                    .query_map(params![pat, limit.max(1) as i64, offset as i64], |r| {
-                        Ok(CredRow {
-                            id: r.get(0)?,
-                            run_id: r.get(1)?,
-                            login: r.get(2)?,
-                            password: r.get(3)?,
-                            provider: r.get(4)?,
-                            strength: r.get(5)?,
-                            source: r.get(6)?,
-                        })
-                    })
-                    .map_err(|e| CfError::Store(e.to_string()))?;
-                for r in rows {
-                    out.push(r.map_err(|e| CfError::Store(e.to_string()))?);
-                }
-            }
-            _ => {
-                let mut stmt = c
-                    .prepare("SELECT id, run_id, login, password, provider, strength, source FROM credentials ORDER BY id DESC LIMIT ?1 OFFSET ?2")
-                    .map_err(|e| CfError::Store(e.to_string()))?;
-                let rows = stmt
-                    .query_map(params![limit.max(1) as i64, offset as i64], |r| {
-                        Ok(CredRow {
-                            id: r.get(0)?,
-                            run_id: r.get(1)?,
-                            login: r.get(2)?,
-                            password: r.get(3)?,
-                            provider: r.get(4)?,
-                            strength: r.get(5)?,
-                            source: r.get(6)?,
-                        })
-                    })
-                    .map_err(|e| CfError::Store(e.to_string()))?;
-                for r in rows {
-                    out.push(r.map_err(|e| CfError::Store(e.to_string()))?);
-                }
+        let mut sql = String::from(
+            "SELECT id, run_id, login, password, provider, strength, source FROM credentials WHERE 1=1",
+        );
+        let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        if let Some(id) = run_id {
+            sql.push_str(" AND run_id = ?");
+            binds.push(Box::new(id));
+        }
+        if let Some(q) = needle {
+            if !q.is_empty() {
+                sql.push_str(" AND (login LIKE ? ESCAPE '\\' OR password LIKE ? ESCAPE '\\')");
+                let pat = format!(
+                    "%{}%",
+                    q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+                );
+                binds.push(Box::new(pat.clone()));
+                binds.push(Box::new(pat));
             }
         }
+        sql.push_str(" ORDER BY id DESC LIMIT ? OFFSET ?");
+        binds.push(Box::new(limit.max(1) as i64));
+        binds.push(Box::new(offset as i64));
+        let mut stmt = c.prepare(&sql).map_err(|e| CfError::Store(e.to_string()))?;
+        let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+        let rows = stmt
+            .query_map(refs.as_slice(), |r| {
+                Ok(CredRow {
+                    id: r.get(0)?,
+                    run_id: r.get(1)?,
+                    login: r.get(2)?,
+                    password: r.get(3)?,
+                    provider: r.get(4)?,
+                    strength: r.get(5)?,
+                    source: r.get(6)?,
+                })
+            })
+            .map_err(|e| CfError::Store(e.to_string()))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| CfError::Store(e.to_string()))?);
+        }
         Ok(out)
+    }
+
+    pub fn run_by_id(&self, id: i64) -> Result<Option<RunRow>> {
+        let c = self.lock();
+        let mut stmt = c
+            .prepare("SELECT id, started_at, finished_at, label, status, input_lines, output_lines, elapsed_ms FROM runs WHERE id = ?1")
+            .map_err(|e| CfError::Store(e.to_string()))?;
+        let mut rows = stmt.query(params![id]).map_err(|e| CfError::Store(e.to_string()))?;
+        match rows.next().map_err(|e| CfError::Store(e.to_string()))? {
+            Some(r) => Ok(Some(RunRow {
+                id: r.get(0).map_err(|e| CfError::Store(e.to_string()))?,
+                started_at: r.get(1).map_err(|e| CfError::Store(e.to_string()))?,
+                finished_at: r.get(2).map_err(|e| CfError::Store(e.to_string()))?,
+                label: r.get(3).map_err(|e| CfError::Store(e.to_string()))?,
+                status: r.get(4).map_err(|e| CfError::Store(e.to_string()))?,
+                input_lines: r.get(5).map_err(|e| CfError::Store(e.to_string()))?,
+                output_lines: r.get(6).map_err(|e| CfError::Store(e.to_string()))?,
+                elapsed_ms: r.get(7).map_err(|e| CfError::Store(e.to_string()))?,
+            })),
+            None => Ok(None),
+        }
     }
 
     pub fn total_credentials(&self) -> Result<i64> {
@@ -432,6 +468,24 @@ impl Store {
         Ok(out)
     }
 
+    pub fn inbox_claim_id(&self, id: i64) -> Result<bool> {
+        let c = self.lock();
+        let n = c
+            .execute(
+                "UPDATE telegram_inbox SET status='processing', attempts=attempts+1 WHERE id=?1 AND status IN ('pending','failed') AND attempts < 5",
+                params![id],
+            )
+            .map_err(|e| CfError::Store(e.to_string()))?;
+        Ok(n > 0)
+    }
+
+    pub fn inbox_status(&self, id: i64) -> Result<Option<String>> {
+        let c = self.lock();
+        let r: std::result::Result<String, rusqlite::Error> =
+            c.query_row("SELECT status FROM telegram_inbox WHERE id=?1", params![id], |r| r.get(0));
+        Ok(r.ok())
+    }
+
     pub fn inbox_mark(&self, id: i64, status: &str, run_id: Option<i64>, error: Option<&str>) -> Result<()> {
         let c = self.lock();
         c.execute(
@@ -481,5 +535,55 @@ impl Store {
         let r: std::result::Result<String, rusqlite::Error> =
             c.query_row("SELECT v FROM kv WHERE k=?1", params![key], |r| r.get(0));
         Ok(r.ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_search_escapes_like_wildcards() {
+        let s = Store::open_in_memory().unwrap();
+        let id = s.begin_run("t", "{}").unwrap();
+        s.insert_credentials(
+            id,
+            &[
+                ("a_b@example.com".into(), "pw1".into(), 40, "example.com".into()),
+                ("ab@example.com".into(), "pw2".into(), 40, "example.com".into()),
+            ],
+        )
+        .unwrap();
+        let rows = s.query_credentials(10, 0, Some("a_b")).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].login, "a_b@example.com");
+    }
+
+    #[test]
+    fn credentials_are_filtered_by_run_before_limit() {
+        let s = Store::open_in_memory().unwrap();
+        let r1 = s.begin_run("one", "{}").unwrap();
+        s.insert_credentials(r1, &[("old@example.com".into(), "pw".into(), 40, "example.com".into())]).unwrap();
+        let r2 = s.begin_run("two", "{}").unwrap();
+        let many: Vec<(String, String, i64, String)> = (0..100)
+            .map(|i| (format!("u{i}@example.com"), "pw".into(), 40, "example.com".into()))
+            .collect();
+        s.insert_credentials(r2, &many).unwrap();
+        let rows = s.query_credentials_by_run(r1, 10, 0, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].login, "old@example.com");
+    }
+
+    #[test]
+    fn run_lookup_by_id_and_inbox_claim() {
+        let s = Store::open_in_memory().unwrap();
+        let id = s.begin_run("lookup", "{}").unwrap();
+        assert_eq!(s.run_by_id(id).unwrap().unwrap().label, "lookup");
+        assert!(s.run_by_id(id + 999).unwrap().is_none());
+        let (iid, ins) = s.inbox_upsert(1, 2, "fid", "x.txt", "sha", 1, "/tmp/x").unwrap();
+        assert!(ins);
+        assert!(s.inbox_claim_id(iid).unwrap());
+        assert!(!s.inbox_claim_id(iid).unwrap());
+        assert_eq!(s.inbox_status(iid).unwrap().as_deref(), Some("processing"));
     }
 }

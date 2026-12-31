@@ -2,6 +2,7 @@
 name = "cf-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
@@ -23,3 +24,4 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+tempfile.workspace = true

@@ -3,21 +3,27 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cf_core::config::Config;
-use cf_core::ports::pick_free_port;
+use cf_core::ports::pick_free_port_on;
 use cf_core::{CfError, Result};
-use cf_pipeline::runner::run_once;
+use cf_pipeline::runner::run_once_with_cancel;
 use cf_pipeline::RunRequest;
 use cf_store::Store;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use tokio::sync::Mutex as AsyncMutex;
+
+pub struct ActiveRun {
+    pub label: String,
+    pub cancel: Arc<AtomicBool>,
+}
 
 pub struct ServerState {
     pub cfg: Arc<Config>,
     pub store: Arc<Store>,
-    pub cancel: Arc<AtomicBool>,
+    pub active: AsyncMutex<Option<ActiveRun>>,
     pub port: u16,
 }
 
@@ -74,15 +80,17 @@ async fn api_run_detail(
     AxPath(id): AxPath<i64>,
 ) -> std::result::Result<Json<Value>, StatusCode> {
     check_auth(&st, &headers)?;
-    let runs = st.store.runs(1000).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let run = runs.into_iter().find(|r| r.id == id).ok_or(StatusCode::NOT_FOUND)?;
+    let run = st
+        .store
+        .run_by_id(id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
     let creds = st
         .store
-        .query_credentials(10_000, 0, None)
+        .query_credentials_by_run(id, 10_000, 0, None)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let rows: Vec<Value> = creds
         .into_iter()
-        .filter(|c| c.run_id == id)
         .map(|c| json!({"login": c.login, "password": c.password, "strength": c.strength}))
         .collect();
     Ok(Json(json!({"run": run, "credentials": rows})))
@@ -120,8 +128,15 @@ async fn api_run(
     if body.inputs.is_empty() {
         return Err((StatusCode::BAD_REQUEST, Json(json!({"error": "inputs is required"}))));
     }
-    st.cancel.store(false, std::sync::atomic::Ordering::SeqCst);
     let label = body.label.unwrap_or_else(|| "api-run".to_string());
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = st.active.lock().await;
+        if active.is_some() {
+            return Err((StatusCode::CONFLICT, Json(json!({"error": "a run is already active"}))));
+        }
+        *active = Some(ActiveRun { label: label.clone(), cancel: cancel.clone() });
+    }
     let req = RunRequest {
         label: label.clone(),
         inputs: body.inputs,
@@ -133,7 +148,14 @@ async fn api_run(
     };
     let cfg = st.cfg.clone();
     let store = st.store.clone();
-    let joined = tokio::task::spawn_blocking(move || run_once(cfg, Some(store), req, None)).await;
+    let state = st.clone();
+    let cancel_run = cancel.clone();
+    let joined =
+        tokio::task::spawn_blocking(move || run_once_with_cancel(cfg, Some(store), req, None, cancel_run)).await;
+    {
+        let mut active = state.active.lock().await;
+        *active = None;
+    }
     match joined {
         Ok(Ok(rep)) => Ok(Json(json!({
             "ok": true,
@@ -143,6 +165,7 @@ async fn api_run(
             "input_lines": rep.stats.total_input,
             "duplicates_removed": rep.stats.duplicates_removed,
             "elapsed_ms": rep.stats.elapsed_ms,
+            "cancelled": rep.cancelled,
         }))),
         Ok(Err(e)) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
@@ -151,17 +174,28 @@ async fn api_run(
 
 async fn api_cancel(State(st): State<Arc<ServerState>>, headers: HeaderMap) -> std::result::Result<Json<Value>, StatusCode> {
     check_auth(&st, &headers)?;
-    st.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-    Ok(Json(json!({"ok": true, "cancel": true})))
+    let active = st.active.lock().await;
+    match active.as_ref() {
+        Some(run) => {
+            run.cancel.store(true, Ordering::SeqCst);
+            Ok(Json(json!({"ok": true, "cancel": true, "active": true, "label": run.label})))
+        }
+        None => Ok(Json(json!({
+            "ok": true,
+            "cancel": false,
+            "active": false,
+            "message": "no active run"
+        }))),
+    }
 }
 
 pub async fn serve(cfg: Arc<Config>) -> Result<u16> {
     let store = Store::open(&cfg.store.path)?;
-    let port = pick_free_port(cfg.server.preferred_port)?;
+    let port = pick_free_port_on(&cfg.server.host, cfg.server.preferred_port)?;
     let state = Arc::new(ServerState {
         cfg: cfg.clone(),
         store,
-        cancel: Arc::new(AtomicBool::new(false)),
+        active: AsyncMutex::new(None),
         port,
     });
     let app = Router::new()

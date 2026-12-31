@@ -14,7 +14,11 @@ pub fn is_reserved(port: u16) -> bool {
 }
 
 pub fn port_is_free(port: u16) -> bool {
-    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+    port_is_free_on("127.0.0.1", port)
+}
+
+pub fn port_is_free_on(host: &str, port: u16) -> bool {
+    std::net::TcpListener::bind((host, port)).is_ok()
 }
 
 /// Picks a free, non-reserved TCP port.
@@ -23,23 +27,27 @@ pub fn port_is_free(port: u16) -> bool {
 ///   3. scan 18000..=31999 skipping reserved
 ///   4. OS-assigned ephemeral port
 pub fn pick_free_port(preferred: u16) -> Result<u16> {
-    if preferred != 0 && !is_reserved(preferred) && port_is_free(preferred) {
+    pick_free_port_on("127.0.0.1", preferred)
+}
+
+pub fn pick_free_port_on(host: &str, preferred: u16) -> Result<u16> {
+    if preferred != 0 && !is_reserved(preferred) && port_is_free_on(host, preferred) {
         return Ok(preferred);
     }
     let mut candidate = if preferred >= 18000 && preferred <= 31999 { preferred } else { 18000 };
     for _ in 0..500 {
         candidate = if candidate >= 31999 { 18000 } else { candidate + 1 };
-        if !is_reserved(candidate) && port_is_free(candidate) {
+        if !is_reserved(candidate) && port_is_free_on(host, candidate) {
             return Ok(candidate);
         }
     }
     for p in 18000u16..=31999 {
-        if !is_reserved(p) && port_is_free(p) {
+        if !is_reserved(p) && port_is_free_on(host, p) {
             return Ok(p);
         }
     }
-    let l = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| CfError::Server(format!("no free port: {e}")))?;
+    let l = std::net::TcpListener::bind((host, 0))
+        .map_err(|e| CfError::Server(format!("no free port on {host}: {e}")))?;
     let p = l.local_addr().map_err(|e| CfError::Server(e.to_string()))?.port();
     Ok(p)
 }

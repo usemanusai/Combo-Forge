@@ -1,6 +1,6 @@
 use cf_core::config::Config;
 use cf_core::model::{OutputFormat, TgMode};
-use cf_core::util::{now_iso, sanitize_filename, sha256_file, stamp_compact};
+use cf_core::util::{now_iso, sanitize_filename, sha256_file};
 use cf_core::{CfError, Result};
 use cf_pipeline::runner::run_once;
 use cf_pipeline::RunRequest;
@@ -151,7 +151,9 @@ async fn on_message(bot: Bot, msg: Message, state: Arc<BotState>) -> ResponseRes
                     let local2 = local.clone();
                     let name2 = name.clone();
                     tokio::spawn(async move {
-                        let _ = process_inbox_item(&st, &b, Some(chat_id), inbox_id, &local2, &name2).await;
+                        if st.store.inbox_claim_id(inbox_id).unwrap_or(false) {
+                            let _ = process_inbox_item(&st, &b, Some(chat_id), inbox_id, &local2, &name2).await;
+                        }
                     });
                 }
             }
@@ -190,7 +192,9 @@ async fn on_message(bot: Bot, msg: Message, state: Arc<BotState>) -> ResponseRes
                     let b = bot.clone();
                     let local2 = local.clone();
                     tokio::spawn(async move {
-                        let _ = process_inbox_item(&st, &b, Some(chat_id), inbox_id, &local2, "message.txt").await;
+                        if st.store.inbox_claim_id(inbox_id).unwrap_or(false) {
+                            let _ = process_inbox_item(&st, &b, Some(chat_id), inbox_id, &local2, "message.txt").await;
+                        }
                     });
                 } else {
                     let _ = bot
@@ -243,11 +247,13 @@ async fn process_inbox_item(
     name: &str,
 ) -> Result<()> {
     let _guard = state.run_lock.lock().await;
+    if state.store.inbox_status(inbox_id).ok().flatten().as_deref() != Some("processing") {
+        return Ok(());
+    }
     let cfg = state.cfg.clone();
     let store = state.store.clone();
-    let out_path = state
-        .out_dir
-        .join(format!("{}_{}_cleaned.txt", stamp_compact(), sanitize_filename(name)));
+    let safe_name = sanitize_filename(name);
+    let out_path = state.out_dir.join(format!("{}_{}_cleaned.txt", inbox_id, safe_name));
     let req = RunRequest {
         label: name.to_string(),
         inputs: vec![local.to_string_lossy().to_string()],
@@ -263,6 +269,32 @@ async fn process_inbox_item(
         .map_err(|e| CfError::Other(format!("join error: {e}")))?;
     match res {
         Ok(rep) => {
+            if rep.stats.failed_files > 0 {
+                let msg = rep
+                    .stats
+                    .errors
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| format!("{} file(s) failed", rep.stats.failed_files));
+                store.inbox_mark(inbox_id, "failed", rep.run_id, Some(&msg)).ok();
+                if state.cfg.telegram.reply_on_finish {
+                    if let Some(chat) = reply_chat {
+                        let _ = bot.send_message(ChatId(chat), format!("failed: {name}: {msg}")).await;
+                    }
+                }
+                return Err(CfError::Pipeline(msg));
+            }
+            let src_copy = state.out_dir.join(format!("{}_{}.src", inbox_id, safe_name));
+            if let Err(e) = std::fs::copy(local, &src_copy) {
+                let msg = format!("source copy failed: {e}");
+                store.inbox_mark(inbox_id, "failed", rep.run_id, Some(&msg)).ok();
+                if state.cfg.telegram.reply_on_finish {
+                    if let Some(chat) = reply_chat {
+                        let _ = bot.send_message(ChatId(chat), format!("failed: {name}: {msg}")).await;
+                    }
+                }
+                return Err(CfError::Io(e));
+            }
             store.inbox_mark(inbox_id, "done", rep.run_id, None).ok();
             tracing::info!("processed {} -> {} lines", name, rep.stats.output_lines);
             if state.cfg.telegram.reply_on_finish {
@@ -270,7 +302,6 @@ async fn process_inbox_item(
                     let _ = bot.send_message(ChatId(chat), fmt_report(name, &rep.stats)).await;
                 }
             }
-            let _ = std::fs::copy(local, state.out_dir.join(format!("{}.src", sanitize_filename(name))));
             let _ = std::fs::remove_file(local);
             Ok(())
         }
@@ -364,9 +395,11 @@ async fn handle_command(bot: &Bot, msg: &Message, text: &str, state: &Arc<BotSta
             tokio::spawn(async move {
                 for it in items {
                     let p = PathBuf::from(&it.local_path);
-                    if p.exists() {
-                        let _ = process_inbox_item(&st, &b, Some(it.chat_id), it.id, &p, &it.file_name).await;
+                    if !p.exists() {
+                        st.store.inbox_mark(it.id, "failed", None, Some("spool file missing")).ok();
+                        continue;
                     }
+                    let _ = process_inbox_item(&st, &b, Some(it.chat_id), it.id, &p, &it.file_name).await;
                 }
             });
             format!("processing {n} pending item(s) now ({})", now_iso())

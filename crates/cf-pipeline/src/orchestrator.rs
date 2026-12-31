@@ -73,6 +73,7 @@ pub struct Pipeline {
     pub store: Option<Arc<Store>>,
     pub progress: Option<ProgressFn>,
     pub cancel: Arc<AtomicBool>,
+    owns_cancel: bool,
 }
 
 struct Batch {
@@ -87,7 +88,16 @@ struct Parsed {
 
 impl Pipeline {
     pub fn new(cfg: Arc<Config>, store: Option<Arc<Store>>, progress: Option<ProgressFn>) -> Self {
-        Self { cfg, store, progress, cancel: Arc::new(AtomicBool::new(false)) }
+        Self { cfg, store, progress, cancel: Arc::new(AtomicBool::new(false)), owns_cancel: true }
+    }
+
+    pub fn with_cancel(
+        cfg: Arc<Config>,
+        store: Option<Arc<Store>>,
+        progress: Option<ProgressFn>,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
+        Self { cfg, store, progress, cancel, owns_cancel: false }
     }
 
     fn progress_emit(&self, p: ProgressSnapshot) {
@@ -105,7 +115,9 @@ impl Pipeline {
         let cfg = self.cfg.clone();
         let opts = cfg.pipeline.clone();
         let cancel = self.cancel.clone();
-        cancel.store(false, Ordering::SeqCst);
+        if self.owns_cancel {
+            cancel.store(false, Ordering::SeqCst);
+        }
         if let Some(co) = &req.cancelled_out {
             co.store(false, Ordering::SeqCst);
         }
@@ -138,6 +150,12 @@ impl Pipeline {
                             "resume requires an appendable output (.txt/.jsonl), got {:?}",
                             out_fmt
                         )));
+                    }
+                    if opts.sort.is_buffered() || opts.sample.is_some() {
+                        return Err(CfError::Pipeline(
+                            "resume is not supported with sorting or sampling (global output order cannot be restored)"
+                                .into(),
+                        ));
                     }
                     let ck = Checkpoint::load(cp)?;
                     if ck.options_hash != options_hash {
@@ -259,12 +277,7 @@ impl Pipeline {
             None => std::env::temp_dir(),
         };
         let sorter = if needs_sort {
-            Some(ExternalSorter::new(
-                opts.sort,
-                opts.seed,
-                opts.sort_chunk_lines,
-                &tmp_root.join(format!("cf-sort-{}", std::process::id())),
-            )?)
+            Some(ExternalSorter::new(opts.sort, opts.seed, opts.sort_chunk_lines, &tmp_root)?)
         } else {
             None
         };

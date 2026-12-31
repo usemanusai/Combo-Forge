@@ -336,6 +336,7 @@ dependencies = [
  "cf-telegram",
  "clap",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -349,6 +350,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror",
  "toml",
  "tracing",
@@ -402,6 +404,7 @@ name = "cf-sink"
 version = "4.0.0"
 dependencies = [
  "cf-core",
+ "cf-parse",
  "rusqlite",
  "serde",
  "serde_json",
