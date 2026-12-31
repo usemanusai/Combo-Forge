@@ -6,6 +6,12 @@ use cf_core::model::Credential;
 use cf_core::Result;
 
 pub fn run() -> Result<()> {
+    run_silent()?;
+    println!("CF-PARSE SELFTEST OK — all assertions passed.");
+    Ok(())
+}
+
+pub fn run_silent() -> Result<()> {
     let parser = Parser::new(PipelineOptions::default())?;
     let cases: Vec<(&str, Option<(&str, &str)>)> = vec![
         ("https://www.example.com:alice@example.com:Summer2024", Some(("alice@example.com", "Summer2024"))),
@@ -85,7 +91,6 @@ pub fn run() -> Result<()> {
         failures.push("custom regex".into());
     }
     if failures.is_empty() {
-        println!("CF-PARSE SELFTEST OK — all assertions passed.");
         Ok(())
     } else {
         for f in &failures {

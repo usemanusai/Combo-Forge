@@ -41,3 +41,5 @@ is built; bad patterns fail fast with a named error.
   the deduplicated output and is rejected together with `resume`.
 - Empty environment values are ignored; non-empty invalid values fail startup with a
   named error.
+- The desktop GUI edits the same `combo-forge.toml` (Settings view) and stores its
+  theme preference in the SQLite `kv` table under `gui.theme`.

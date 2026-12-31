@@ -393,6 +393,65 @@ impl Store {
         }
     }
 
+    pub fn count_credentials(&self, run_id: Option<i64>, needle: Option<&str>) -> Result<i64> {
+        let c = self.lock();
+        let mut sql = String::from("SELECT COUNT(*) FROM credentials WHERE 1=1");
+        let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        if let Some(id) = run_id {
+            sql.push_str(" AND run_id = ?");
+            binds.push(Box::new(id));
+        }
+        if let Some(q) = needle {
+            if !q.is_empty() {
+                sql.push_str(" AND (login LIKE ? ESCAPE '\\' OR password LIKE ? ESCAPE '\\')");
+                let pat = format!(
+                    "%{}%",
+                    q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+                );
+                binds.push(Box::new(pat.clone()));
+                binds.push(Box::new(pat));
+            }
+        }
+        let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
+        c.query_row(&sql, refs.as_slice(), |r| r.get(0))
+            .map_err(|e| CfError::Store(e.to_string()))
+    }
+
+    pub fn run_meta_json(&self, id: i64) -> Result<Option<String>> {
+        let c = self.lock();
+        let r: std::result::Result<String, rusqlite::Error> =
+            c.query_row("SELECT meta_json FROM runs WHERE id = ?1", params![id], |r| r.get(0));
+        Ok(r.ok())
+    }
+
+    pub fn inbox_list(&self, limit: usize) -> Result<Vec<InboxItem>> {
+        let c = self.lock();
+        let mut stmt = c
+            .prepare("SELECT id, chat_id, message_id, file_id, file_name, sha256, size_bytes, local_path, status, attempts FROM telegram_inbox ORDER BY id DESC LIMIT ?1")
+            .map_err(|e| CfError::Store(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![limit.max(1) as i64], |r| {
+                Ok(InboxItem {
+                    id: r.get(0)?,
+                    chat_id: r.get(1)?,
+                    message_id: r.get(2)?,
+                    file_id: r.get(3)?,
+                    file_name: r.get(4)?,
+                    sha256: r.get(5)?,
+                    size_bytes: r.get(6)?,
+                    local_path: r.get(7)?,
+                    status: r.get(8)?,
+                    attempts: r.get(9)?,
+                })
+            })
+            .map_err(|e| CfError::Store(e.to_string()))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| CfError::Store(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
     pub fn total_credentials(&self) -> Result<i64> {
         let c = self.lock();
         c.query_row("SELECT COUNT(*) FROM credentials", [], |r| r.get(0))
@@ -500,6 +559,16 @@ impl Store {
         let c = self.lock();
         c.execute(
             "UPDATE telegram_inbox SET status='pending', attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END WHERE id=?1 AND status='processing'",
+            params![id],
+        )
+        .map_err(|e| CfError::Store(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn inbox_requeue_any(&self, id: i64) -> Result<()> {
+        let c = self.lock();
+        c.execute(
+            "UPDATE telegram_inbox SET status='pending', attempts=0, error=NULL WHERE id=?1",
             params![id],
         )
         .map_err(|e| CfError::Store(e.to_string()))?;

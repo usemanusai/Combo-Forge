@@ -3,12 +3,13 @@ resolver = "2"
 members = [
   "crates/cf-core", "crates/cf-parse", "crates/cf-archive", "crates/cf-sink",
   "crates/cf-store", "crates/cf-pipeline", "crates/cf-telegram", "crates/cf-server", "crates/cf-cli",
+  "crates/cf-gui",
 ]
 
 [workspace.package]
-version = "4.0.2"
+version = "4.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.95"
 license = "MIT"
 
 [workspace.dependencies]
@@ -39,3 +40,6 @@ xz2 = "0.1"
 zstd = "0.14"
 tar = "0.4"
 sevenz-rust = "0.6"
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard", "links", "accesskit", "wayland", "x11"] }
+egui_extras = "0.38"
+rfd = "0.17"

@@ -38,6 +38,8 @@ enum Cmd {
     Ports { #[arg(long)] preferred: Option<u16> },
     History { #[arg(long, default_value = "15")] limit: usize },
     Archive { file: PathBuf, #[arg(short, long)] out: Option<PathBuf> },
+    /// Open the native desktop GUI
+    Gui,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -321,6 +323,27 @@ fn launched_in_own_console() -> bool {
     false
 }
 
+#[cfg(windows)]
+fn hide_console_window() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleWindow() -> *mut core::ffi::c_void;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: *mut core::ffi::c_void, ncmdshow: i32) -> i32;
+    }
+    unsafe {
+        let hwnd = GetConsoleWindow();
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_console_window() {}
+
 fn pause_before_exit() {
     if std::env::var_os("COMBO_FORGE_NO_PAUSE").is_some() || !launched_in_own_console() {
         return;
@@ -337,11 +360,21 @@ fn main() -> anyhow::Result<()> {
     if let Some(l) = &cli.log_level {
         cfg.logging.level = l.clone();
     }
+    let config_path = cli.config.clone().unwrap_or_else(Config::default_path);
+
+    let gui_requested = matches!(cli.cmd, Some(Cmd::Gui));
+    let double_clicked = cli.cmd.is_none() && !cli.interactive && launched_in_own_console();
+    if gui_requested || double_clicked {
+        if double_clicked {
+            hide_console_window();
+        }
+        return cf_gui::run_gui(cfg, config_path).map_err(Into::into);
+    }
+
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(cfg.logging.level.clone()));
     let _ = tracing_subscriber::fmt().with_env_filter(env_filter).try_init();
 
-    let config_path = cli.config.clone().unwrap_or_else(Config::default_path);
     let result = run_cli(cfg, cli.cmd, config_path, cli.interactive);
     pause_before_exit();
     result
@@ -424,6 +457,9 @@ fn run_cli(
                     );
                 }
             }
+        }
+        Cmd::Gui => {
+            cf_gui::run_gui(cfg, config_path)?;
         }
         Cmd::Archive { file, out } => {
             let out_dir = out.unwrap_or_else(|| PathBuf::from("expanded"));

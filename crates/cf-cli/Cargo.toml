@@ -18,6 +18,7 @@ cf-store = { path = "../cf-store" }
 cf-pipeline = { path = "../cf-pipeline" }
 cf-telegram = { path = "../cf-telegram" }
 cf-server = { path = "../cf-server" }
+cf-gui = { path = "../cf-gui" }
 clap.workspace = true
 tokio.workspace = true
 tracing.workspace = true

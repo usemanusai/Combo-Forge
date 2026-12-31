@@ -16,16 +16,23 @@ Copy binary to /opt/combo-forge, config to /etc/combo-forge/config.toml, unit to
     systemctl daemon-reload
     systemctl enable --now combo-forge
 
+## Desktop GUI
+`combo-forge-gui` (or `combo-forge gui`) opens the native egui/eframe window covering
+every feature: run/resume with all pipeline options, watch folder, Telegram bot, HTTP
+API server, run history, credentials browser, Telegram inbox, settings editor, tools
+(explain, archive, ports, selftest, benchmark) and live logs. Double-clicking the
+portable `combo-forge.exe` launches the GUI and hides its console window. See
+docs/GUI.md for the full view reference.
+
 ## Interactive console
 Running `combo-forge` with no subcommand from a terminal opens the interactive console
 (menu: run, resume, watch, bot, serve, selftest, bench, history, settings, explain a
-line, extract an archive, pick a free port). The same
-menu opens when the portable `combo-forge.exe` is double-clicked; the process pauses
-with "Press Enter to exit..." when launched in its own console window
-(`COMBO_FORGE_NO_PAUSE=1` disables the pause).
+line, extract an archive, pick a free port). The process pauses with "Press Enter to
+exit..." when launched in its own console window (`COMBO_FORGE_NO_PAUSE=1` disables the
+pause). Pass `--interactive` (`-i`) to force the console menu.
 
 ## Health
-- GET /health (no auth) -> {"status":"ok","version":"4.0.2","port":...}
+- GET /health (no auth) -> {"status":"ok","version":"4.1.0","port":...}
 - GET /api/status -> inbox + totals + last runs
 - GET /api/runs?limit=20
 - GET /api/runs/{id}
