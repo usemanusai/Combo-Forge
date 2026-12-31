@@ -7,10 +7,11 @@ use cf_core::{CfError, Result};
 use sniff::ArchiveKind;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use walkdir::WalkDir;
 
+#[derive(Debug)]
 pub struct Expansion {
     pub leaves: Vec<PathBuf>,
     pub tmp: Option<tempfile::TempDir>,
@@ -81,7 +82,12 @@ impl Expander {
                 let mut depth_stats = Stats::default();
                 self.expand_into(src, kind, tmp.path(), 0, &mut depth_stats, &mut leaves)?;
                 merge_archive_stats(stats, &depth_stats);
-                Ok(Expansion { leaves, tmp: Some(tmp) })
+                if self.cfg.keep_extracted {
+                    let _ = tmp.keep();
+                    Ok(Expansion { leaves, tmp: None })
+                } else {
+                    Ok(Expansion { leaves, tmp: Some(tmp) })
+                }
             }
         }
     }
@@ -302,16 +308,61 @@ fn decompress_stream(src: &Path, dest: &Path, kind: ArchiveKind) -> Result<()> {
 
 fn extract_sevenz(src: &Path, dest: &Path, cfg: &ArchiveOptions, stats: &mut Stats) -> Result<()> {
     fs::create_dir_all(dest)?;
-    let before = dir_file_count(dest);
-    sevenz_rust::decompress_file(src, dest)
-        .map_err(|e| CfError::Archive(format!("7z {}: {e}", src.display())))?;
-    let after = dir_file_count(dest);
-    stats.archive_entries += after.saturating_sub(before);
-    stats.archives_expanded += 1;
-    let bytes = dir_size(dest);
-    if bytes > cfg.max_expanded_bytes {
-        return Err(CfError::Archive("7z extraction exceeded max_expanded_bytes".into()));
+    let root = dest.canonicalize()?;
+    let mut entries: u64 = 0;
+    let mut bytes: u64 = 0;
+    let mut failure: Option<String> = None;
+    let res = sevenz_rust::decompress_file_with_extract_fn(src, dest, |entry, reader, _dest_path| {
+        let name = entry.name();
+        let rel = Path::new(name);
+        let unsafe_name = rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)));
+        if unsafe_name {
+            failure = Some(format!("unsafe entry path: {name}"));
+            return Err(sevenz_rust::Error::other("unsafe entry path"));
+        }
+        let target = dest.join(rel);
+        if entry.is_directory() {
+            fs::create_dir_all(&target).map_err(sevenz_rust::Error::io)?;
+            return Ok(true);
+        }
+        entries += 1;
+        if entries > cfg.max_entries {
+            failure = Some("archive.max_entries exceeded".into());
+            return Err(sevenz_rust::Error::other("archive.max_entries exceeded"));
+        }
+        if entry.size() > cfg.max_single_file_bytes {
+            failure = Some(format!("entry {name} exceeds max_single_file_bytes"));
+            return Err(sevenz_rust::Error::other("entry exceeds max_single_file_bytes"));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(sevenz_rust::Error::io)?;
+            let canon_parent = parent.canonicalize().map_err(sevenz_rust::Error::io)?;
+            if !canon_parent.starts_with(&root) {
+                failure = Some(format!("entry escapes extraction directory: {name}"));
+                return Err(sevenz_rust::Error::other("entry escapes extraction directory"));
+            }
+        }
+        let remaining = cfg.max_expanded_bytes.saturating_sub(bytes);
+        let mut limited = (&mut *reader).take(remaining.saturating_add(1));
+        let mut file = File::create(&target).map_err(sevenz_rust::Error::io)?;
+        let written = std::io::copy(&mut limited, &mut file).map_err(sevenz_rust::Error::io)?;
+        if written > remaining {
+            let _ = fs::remove_file(&target);
+            failure = Some("archive.max_expanded_bytes exceeded".into());
+            return Err(sevenz_rust::Error::other("archive.max_expanded_bytes exceeded"));
+        }
+        bytes += written;
+        Ok(true)
+    });
+    if let Some(msg) = failure {
+        return Err(CfError::Archive(format!("7z {}: {msg}", src.display())));
     }
+    res.map_err(|e| CfError::Archive(format!("7z {}: {e}", src.display())))?;
+    stats.archive_entries += entries;
+    stats.archives_expanded += 1;
     stats.archive_bytes += bytes;
     Ok(())
 }
@@ -375,4 +426,55 @@ pub fn expand_archive_to_dir(src: &Path, out_dir: &Path) -> Result<Stats> {
     exp.expand_into(src, kind, out_dir, 0, &mut stats, &mut leaves)?;
     stats.output_lines = leaves.len() as u64;
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn make_7z(path: &Path, name: &str, data: &[u8]) {
+        let mut entry = sevenz_rust::SevenZArchiveEntry::new();
+        entry.name = name.to_string();
+        entry.has_stream = true;
+        entry.size = data.len() as u64;
+        let mut w = sevenz_rust::SevenZWriter::create(path).unwrap();
+        w.push_archive_entry(entry, Some(Cursor::new(data.to_vec()))).unwrap();
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn sevenz_rejects_parent_traversal_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("evil.7z");
+        make_7z(&archive, "../escape.txt", b"hello");
+        let exp = Expander::new(ArchiveOptions::default());
+        let mut stats = Stats::default();
+        let err = exp.expand_source(&archive, &mut stats).unwrap_err();
+        assert!(err.to_string().contains("unsafe entry path"), "unexpected error: {err}");
+        assert!(!dir.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn sevenz_rejects_absolute_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("abs.7z");
+        make_7z(&archive, "/tmp/escape-abs.txt", b"hello");
+        let exp = Expander::new(ArchiveOptions::default());
+        let mut stats = Stats::default();
+        let err = exp.expand_source(&archive, &mut stats).unwrap_err();
+        assert!(err.to_string().contains("unsafe entry path"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn sevenz_extracts_normal_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("ok.7z");
+        make_7z(&archive, "nested/creds.txt", b"alice@example.com:pw\n");
+        let exp = Expander::new(ArchiveOptions::default());
+        let mut stats = Stats::default();
+        let expansion = exp.expand_source(&archive, &mut stats).unwrap();
+        assert_eq!(expansion.leaves.len(), 1);
+        assert!(expansion.leaves[0].ends_with("creds.txt"));
+    }
 }

@@ -5,8 +5,10 @@
   (dedupe_backend = "bloom", bloom_expected = expected lines).
 - Set archive.temp_dir to a fast disk with >= expansion headroom.
 - queue_depth 64–256 keeps RAM flat; each worker handles batch_lines (4096) at a time.
-- Sorting spills to sort-run-*.txt under temp dir; merge is k-way with one open file per run.
-- --limit N stops ingest early; --sample N --seed K reservoir-samples then sorts.
+- Sorting spills to sort-run-*.txt under a private per-run temp dir; merge is k-way with one open file per run.
+- --limit N stops ingest early only when neither sorting nor sampling is enabled.
+  With --sort or --sample, --limit N limits the final output and the full source is still ingested.
+- --sample N --seed K reservoir-samples then sorts.
 
 ## systemd
 Copy binary to /opt/combo-forge, config to /etc/combo-forge/config.toml, unit to

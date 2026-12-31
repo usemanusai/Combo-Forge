@@ -78,6 +78,7 @@ pub fn render_text_report(stats: &Stats, label: &str) -> String {
 }
 
 pub fn write_html_report(path: &Path, stats: &Stats, label: &str) -> Result<()> {
+    let label = cf_sink::html_escape(label);
     let rows = [
         ("Input files", stats.input_files.to_string()),
         ("Input lines", stats.total_input.to_string()),
@@ -107,4 +108,20 @@ table{{border-collapse:collapse}} th{{text-align:left;color:#9aa4b2;font-weight:
 <h1>combo-forge report — {label}</h1><table>{table}</table><h2>Password strength</h2>{bars}</body></html>"
     );
     cf_core::util::atomic_write(path, doc.as_bytes()).map_err(|e| CfError::Sink(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_report_escapes_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.html");
+        let stats = Stats::default();
+        write_html_report(&p, &stats, "<script>alert(1)</script>").unwrap();
+        let html = std::fs::read_to_string(&p).unwrap();
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;"));
+    }
 }

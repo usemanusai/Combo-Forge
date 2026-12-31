@@ -190,6 +190,9 @@ fn validate(user: &str, pw: &str) -> Option<(String, String)> {
     if u.contains("://") {
         return None;
     }
+    if u.contains(':') {
+        return None;
+    }
     if !has_alnum(&u) {
         return None;
     }
@@ -346,14 +349,25 @@ impl Parser {
             None => return with_reject(out, RejectReason::NoCredential),
         };
 
-        let low_login = user.to_ascii_lowercase();
+        let domain = user
+            .rsplit_once('@')
+            .map(|(_, d)| d.to_ascii_lowercase())
+            .unwrap_or_default();
         if !self.opts.filter_domains.is_empty()
-            && self.opts.filter_domains.iter().any(|d| low_login.contains(d.as_str()))
+            && self
+                .opts
+                .filter_domains
+                .iter()
+                .any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
         {
             return with_reject(out, RejectReason::DomainBlocked);
         }
         if !self.opts.allow_domains.is_empty()
-            && !self.opts.allow_domains.iter().any(|d| low_login.contains(d.as_str()))
+            && !self
+                .opts
+                .allow_domains
+                .iter()
+                .any(|d| domain == *d || domain.ends_with(&format!(".{d}")))
         {
             return with_reject(out, RejectReason::DomainNotAllowed);
         }
@@ -422,9 +436,9 @@ impl Parser {
         }
         let segs: Vec<&str> = tail.split(':').collect();
         let mut drop = 0usize;
-        if !segs.is_empty() && self.looks_like_host(segs[0]) {
+        if !had_slash && !segs.is_empty() && self.looks_like_host(segs[0]) {
             drop = 1;
-            if !had_slash && segs.len() >= 4 && !segs[1].is_empty() && segs[1].chars().all(|c| c.is_ascii_digit()) {
+            if segs.len() >= 4 && !segs[1].is_empty() && segs[1].chars().all(|c| c.is_ascii_digit()) {
                 drop = 2;
             }
         } else if had_slash && segs.len() >= 3 && !segs[0].contains('@') {
@@ -512,7 +526,25 @@ impl Parser {
             if self.os_noise_re.is_match(tok) {
                 continue;
             }
-            if tok.contains('@') && !tok.contains("://") {
+            let low = tok.to_ascii_lowercase();
+            if low.starts_with("www.") {
+                let host = low.split(['/', ':']).next().unwrap_or("");
+                let host = host.trim_start_matches("www.");
+                if host.contains('.') {
+                    return Some(host.to_string());
+                }
+            }
+            if let Some((_, rest)) = tok.split_once("://") {
+                let authority = rest.split('/').next().unwrap_or("");
+                let hostport = authority.rsplit('@').next().unwrap_or("");
+                let host = hostport.split(':').next().unwrap_or("");
+                let h = host.to_ascii_lowercase();
+                if h.contains('.') {
+                    return Some(h);
+                }
+                continue;
+            }
+            if tok.contains('@') {
                 continue;
             }
             if let Some(c) = self.host_pick_re.captures(tok) {
@@ -630,4 +662,52 @@ pub fn looks_textual(head: &[u8]) -> bool {
         .count();
     let ratio = printable as f64 / head.len() as f64;
     ratio >= 0.85
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parser() -> Parser {
+        Parser::new(PipelineOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn domain_filters_match_email_domain_only() {
+        let opts = PipelineOptions { allow_domains: vec!["gmail.com".into()], ..PipelineOptions::default() };
+        let p = Parser::new(opts).unwrap();
+        assert!(p.parse_line("gmail.com@outlook.com:pw").credential.is_none());
+        assert!(p.parse_line("bob@gmail.com:pw").credential.is_some());
+        let opts = PipelineOptions { filter_domains: vec!["gmail.com".into()], ..PipelineOptions::default() };
+        let p = Parser::new(opts).unwrap();
+        assert!(p.parse_line("gmail.com@outlook.com:pw").credential.is_some());
+        assert!(p.parse_line("bob@gmail.com:pw").credential.is_none());
+    }
+
+    #[test]
+    fn path_login_with_dot_is_not_treated_as_host() {
+        let p = parser();
+        let c = p.parse_line("https://site.com/john.smith:secret").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("john.smith", "secret"));
+    }
+
+    #[test]
+    fn source_host_uses_url_authority() {
+        let p = parser();
+        assert_eq!(p.source_host("https://john.smith:pw@real.example").as_deref(), Some("real.example"));
+        assert_eq!(p.source_host("www.site.com/a/b/alice@example.com:pw").as_deref(), Some("site.com"));
+        assert_eq!(p.source_host("https://site.com/path:dave:pa:ss:word").as_deref(), Some("site.com"));
+    }
+
+    #[test]
+    fn colon_logins_are_rejected() {
+        let opts = PipelineOptions {
+            custom_regex: Some(r"LOGIN=(?P<user>\S+)\s+PASS=(?P<pass>\S+)".into()),
+            ..PipelineOptions::default()
+        };
+        let p = Parser::new(opts).unwrap();
+        assert!(p.parse_line("LOGIN=alice:dev PASS=secret").credential.is_none());
+        let c = p.parse_line("LOGIN=alice PASS=secret").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("alice", "secret"));
+    }
 }

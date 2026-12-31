@@ -33,6 +33,32 @@ where
     })
 }
 
+fn de_glob_list<'de, D>(d: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    let v = Option::<OneOrMany>::deserialize(d)?;
+    Ok(match v {
+        None => Vec::new(),
+        Some(OneOrMany::One(s)) => s
+            .split([',', '\n'])
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect(),
+        Some(OneOrMany::Many(items)) => items
+            .into_iter()
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect(),
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineOptions {
@@ -142,9 +168,9 @@ pub struct ArchiveOptions {
     pub keep_extracted: bool,
     pub external_timeout_secs: u64,
     pub skip_binary: bool,
-    #[serde(deserialize_with = "de_list")]
+    #[serde(deserialize_with = "de_glob_list")]
     pub include_globs: Vec<String>,
-    #[serde(deserialize_with = "de_list")]
+    #[serde(deserialize_with = "de_glob_list")]
     pub exclude_globs: Vec<String>,
 }
 
@@ -293,7 +319,7 @@ impl Config {
         let text = std::fs::read_to_string(path)
             .map_err(|e| CfError::Config(format!("cannot read {}: {e}", path.display())))?;
         let mut cfg: Config = toml::from_str(&text)?;
-        cfg.apply_env();
+        cfg.apply_env()?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -307,7 +333,7 @@ impl Config {
                     Config::load(&p)
                 } else {
                     let mut c = Config::default();
-                    c.apply_env();
+                    c.apply_env()?;
                     c.validate()?;
                     Ok(c)
                 }
@@ -355,7 +381,7 @@ impl Config {
         Ok(())
     }
 
-    pub fn apply_env(&mut self) {
+    pub fn apply_env(&mut self) -> Result<()> {
         use crate::util::parse_yes;
         if let Ok(v) = std::env::var("COMBO_FORGE_WORKERS") {
             if let Ok(n) = v.parse::<usize>() {
@@ -392,10 +418,18 @@ impl Config {
             }
         }
         if let Ok(v) = std::env::var("COMBO_FORGE_TG_CHATS") {
-            self.telegram.allowed_chat_ids = v
-                .split(',')
-                .filter_map(|x| x.trim().parse::<i64>().ok())
-                .collect();
+            let mut ids = Vec::new();
+            for part in v.split(',') {
+                let p = part.trim();
+                if p.is_empty() {
+                    continue;
+                }
+                let id = p.parse::<i64>().map_err(|_| {
+                    CfError::Config(format!("COMBO_FORGE_TG_CHATS: invalid chat id '{p}'"))
+                })?;
+                ids.push(id);
+            }
+            self.telegram.allowed_chat_ids = ids;
         }
         if let Ok(v) = std::env::var("COMBO_FORGE_TG_INTERVAL") {
             if let Ok(n) = v.parse::<u64>() {
@@ -408,5 +442,37 @@ impl Config {
         if let Ok(v) = std::env::var("COMBO_FORGE_TG_SPOOL") {
             self.telegram.spool_dir = PathBuf::from(v);
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_config_loads_and_preserves_defaults() {
+        let text = include_str!("../../../deploy/config.example.toml");
+        let cfg: Config = toml::from_str(text).expect("example config must deserialize");
+        cfg.validate().expect("example config must validate");
+        let defaults = Config::default();
+        assert_eq!(cfg.pipeline.limit, defaults.pipeline.limit);
+        assert_eq!(cfg.pipeline.sample, defaults.pipeline.sample);
+        assert_eq!(cfg.pipeline.max_len, defaults.pipeline.max_len);
+        assert_eq!(cfg.pipeline.max_pw_len, defaults.pipeline.max_pw_len);
+        assert_eq!(cfg.output.format, defaults.output.format);
+        assert_eq!(cfg.telegram.allowed_chat_ids, defaults.telegram.allowed_chat_ids);
+        assert_eq!(cfg.telegram.token, defaults.telegram.token);
+        assert_eq!(cfg.archive.temp_dir, defaults.archive.temp_dir);
+    }
+
+    #[test]
+    fn glob_lists_preserve_spaces_and_case() {
+        let cfg: Config = toml::from_str(
+            "[archive]\ninclude_globs = [\"Two Words.txt\", \"Data/*.CSV\"]\nexclude_globs = \"skip me.txt, Other.txt\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.archive.include_globs, vec!["Two Words.txt", "Data/*.CSV"]);
+        assert_eq!(cfg.archive.exclude_globs, vec!["skip me.txt", "Other.txt"]);
     }
 }

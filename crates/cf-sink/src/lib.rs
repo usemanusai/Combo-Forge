@@ -166,27 +166,60 @@ impl Sink for CsvSink {
 }
 
 /// Self-contained strength copy (keeps cf-sink free of cf-parse dependency cycles).
+/// Mirrors `cf_parse::strength::score` including common-pattern, repeat-run and sequence penalties.
 pub fn cf_sink_strength(pw: &str) -> u32 {
+    const COMMON_PATTERNS: [&str; 16] = [
+        "password", "123456", "qwerty", "letmein", "admin", "welcome", "iloveyou", "abc123", "111111",
+        "dragon", "monkey", "sunshine", "princess", "football", "master", "changeme",
+    ];
+    fn has_repeat_run(chars: &[char], run: usize) -> bool {
+        if chars.len() < run {
+            return false;
+        }
+        let mut streak = 1usize;
+        for i in 1..chars.len() {
+            if chars[i] == chars[i - 1] {
+                streak += 1;
+                if streak >= run {
+                    return true;
+                }
+            } else {
+                streak = 1;
+            }
+        }
+        false
+    }
     if pw.is_empty() {
         return 0;
     }
-    let l = pw.chars().count() as i32;
+    let chars: Vec<char> = pw.chars().collect();
+    let l = chars.len() as i32;
     let mut sc = l.min(16) * 3;
     let cls = [
-        pw.chars().any(|c| c.is_ascii_lowercase()),
-        pw.chars().any(|c| c.is_ascii_uppercase()),
-        pw.chars().any(|c| c.is_ascii_digit()),
-        pw.chars().any(|c| !c.is_ascii_alphanumeric()),
+        chars.iter().any(|c| c.is_ascii_lowercase()),
+        chars.iter().any(|c| c.is_ascii_uppercase()),
+        chars.iter().any(|c| c.is_ascii_digit()),
+        chars.iter().any(|c| !c.is_ascii_alphanumeric()),
     ]
     .iter()
     .filter(|b| **b)
     .count() as i32;
     sc += cls * 8;
     let mut set = std::collections::HashSet::new();
-    for c in pw.chars() {
-        set.insert(c);
+    for c in &chars {
+        set.insert(*c);
     }
     sc += ((set.len() as f32 / l.max(1) as f32) * 20.0) as i32;
+    let low = pw.to_ascii_lowercase();
+    if COMMON_PATTERNS.iter().any(|p| low.contains(p)) {
+        sc -= 25;
+    }
+    if has_repeat_run(&chars, 4) {
+        sc -= 10;
+    }
+    if low.contains("0123") || low.contains("1234") || low.contains("2345") || low.contains("abcd") || low.contains("qwer") {
+        sc -= 10;
+    }
     if l < 8 {
         sc -= 20;
     }
@@ -376,7 +409,7 @@ impl Sink for SqliteSink {
     }
 }
 
-fn html_escape(s: &str) -> String {
+pub fn html_escape(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -577,7 +610,14 @@ pub fn create_sink_with_shards(
     chunk_lines: Option<usize>,
 ) -> Result<Box<dyn Sink>> {
     match chunk_lines {
-        Some(n) if n > 0 => Ok(Box::new(ShardSink::new(path, format, opts.clone(), n))),
+        Some(n) if n > 0 => {
+            if format == OutputFormat::Html {
+                return Err(CfError::Sink(
+                    "html output does not support sharding (output.chunk_lines)".into(),
+                ));
+            }
+            Ok(Box::new(ShardSink::new(path, format, opts.clone(), n)))
+        }
         _ => create_sink(path, format, opts),
     }
 }
@@ -597,4 +637,23 @@ pub fn read_all_lines_for_resume(path: &Path, mut cb: impl FnMut(&str)) -> Resul
         n += 1;
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sink_strength_matches_parser_strength() {
+        for pw in ["Password123!", "Zk9!Lm2$", "123456", "aaaaaaaaaaaa", "qwertyuiop", "Tr0ub4dor&3"] {
+            assert_eq!(cf_sink_strength(pw), cf_parse::strength::score(pw), "mismatch for {pw}");
+        }
+    }
+
+    #[test]
+    fn html_sharding_is_rejected() {
+        let opts = SinkOptions::default();
+        let err = create_sink_with_shards(Path::new("out.html"), OutputFormat::Html, &opts, Some(10));
+        assert!(err.is_err());
+    }
 }

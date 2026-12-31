@@ -216,6 +216,11 @@ impl Emitter {
             let mut chunk: Vec<String> = Vec::with_capacity(2048);
             let mut written = 0usize;
             while let Some(res) = merge.next() {
+                if let Some(lim) = limit {
+                    if written >= lim {
+                        break;
+                    }
+                }
                 let line = res?;
                 chunk.push(line);
                 written += 1;
@@ -227,11 +232,6 @@ impl Emitter {
                     chunk.clear();
                     self.stats.output_lines += count;
                     self.stats.output_bytes += bytes;
-                }
-                if let Some(lim) = limit {
-                    if written >= lim {
-                        break;
-                    }
                 }
             }
             if !chunk.is_empty() {

@@ -77,22 +77,27 @@ pub fn resolve_sources(inputs: &[String], cfg: &ArchiveOptions) -> Result<Vec<So
             return Err(CfError::Config("stdin '-' must be spooled to a temp file by the caller".into()));
         }
         if has_wildcard(raw) {
-            let glob = Glob::new(raw).map_err(|e| CfError::Config(format!("bad glob '{raw}': {e}")))?;
-            let root = glob_root(raw);
+            let pat_norm = raw.strip_prefix("./").unwrap_or(raw);
+            let glob = Glob::new(pat_norm).map_err(|e| CfError::Config(format!("bad glob '{raw}': {e}")))?;
+            let root = glob_root(pat_norm);
             let matcher = glob.compile_matcher();
-            for e in WalkDir::new(&root).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+            for entry in WalkDir::new(&root).follow_links(false) {
+                let e = entry.map_err(|e| CfError::Config(format!("walk {}: {e}", root.display())))?;
                 if !e.file_type().is_file() {
                     continue;
                 }
-                if matcher.is_match(e.path()) {
-                    push_file(e.path(), &mut out);
+                let path = e.path();
+                let rel = path.strip_prefix(".").unwrap_or(path);
+                if matcher.is_match(rel) || matcher.is_match(path) {
+                    push_file(path, &mut out);
                 }
             }
             continue;
         }
         let p = Path::new(raw);
         if p.is_dir() {
-            for e in WalkDir::new(p).follow_links(false).into_iter().filter_map(|e| e.ok()) {
+            for entry in WalkDir::new(p).follow_links(false) {
+                let e = entry.map_err(|e| CfError::Config(format!("walk {}: {e}", p.display())))?;
                 if e.file_type().is_file() {
                     push_file(e.path(), &mut out);
                 }

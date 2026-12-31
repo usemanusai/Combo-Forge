@@ -41,7 +41,7 @@ pub struct ExternalSorter {
     mode: SortMode,
     seed: u64,
     chunk_lines: usize,
-    tmp_dir: PathBuf,
+    tmp: tempfile::TempDir,
     buf: Vec<String>,
     runs: Vec<PathBuf>,
     counter: usize,
@@ -51,11 +51,12 @@ pub struct ExternalSorter {
 impl ExternalSorter {
     pub fn new(mode: SortMode, seed: u64, chunk_lines: usize, tmp_dir: &Path) -> Result<Self> {
         create_dir_all(tmp_dir)?;
+        let tmp = tempfile::Builder::new().prefix("cf-sort-").tempdir_in(tmp_dir)?;
         Ok(Self {
             mode,
             seed,
             chunk_lines: chunk_lines.max(1024),
-            tmp_dir: tmp_dir.to_path_buf(),
+            tmp,
             buf: Vec::new(),
             runs: Vec::new(),
             counter: 0,
@@ -79,7 +80,7 @@ impl ExternalSorter {
         let mode = self.mode;
         let seed = self.seed;
         sort_chunk(&mut self.buf, mode, seed);
-        let path = self.tmp_dir.join(format!("sort-run-{:06}.txt", self.counter));
+        let path = self.tmp.path().join(format!("sort-run-{:06}.txt", self.counter));
         self.counter += 1;
         let mut w = BufWriter::with_capacity(1 << 20, File::create(&path)?);
         for l in self.buf.drain(..) {
@@ -112,11 +113,11 @@ impl ExternalSorter {
             }
             readers.push(r);
         }
-        Ok(SortedMerge::Runs { heap, readers, mode: self.mode, seed: self.seed, seq: 0 })
+        Ok(SortedMerge::Runs { heap, readers, mode: self.mode, seed: self.seed, seq: 0, _tmp: self.tmp })
     }
 }
 
-struct HeapItem {
+pub struct HeapItem {
     k1: i64,
     k2: String,
     run: usize,
@@ -153,6 +154,7 @@ pub enum SortedMerge {
         mode: SortMode,
         seed: u64,
         seq: u64,
+        _tmp: tempfile::TempDir,
     },
 }
 
@@ -162,7 +164,7 @@ impl Iterator for SortedMerge {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             SortedMerge::Memory { iter } => iter.next().map(Ok),
-            SortedMerge::Runs { heap, readers, mode, seed, seq } => {
+            SortedMerge::Runs { heap, readers, mode, seed, seq, .. } => {
                 let popped = heap.pop()?;
                 let item = popped.0;
                 let idx = item.run;

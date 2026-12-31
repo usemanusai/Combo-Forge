@@ -5,7 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/combo-forge
+StateDirectory=combo-forge
+WorkingDirectory=/var/lib/combo-forge
 ExecStart=/opt/combo-forge/combo-forge --config /etc/combo-forge/config.toml bot
 Restart=always
 RestartSec=5
