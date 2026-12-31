@@ -10,7 +10,24 @@ fn grid(id: &str) -> egui::Grid {
 pub fn pipeline_parsing(ui: &mut Ui, d: &mut ConfigDraft) {
     let p = &mut d.cfg.pipeline;
     grid("cf_parsing").show(ui, |ui| {
-        ui.checkbox(&mut p.email_variants, "Generate email variants for bare logins");
+        ui.checkbox(
+            &mut p.email_variants,
+            "Add common email addresses for bare usernames (username:password)",
+        );
+        ui.end_row();
+        ui.checkbox(
+            &mut p.email_variants_all,
+            "Add common email addresses for ALL lines (expand existing emails too)",
+        );
+        ui.end_row();
+        ui.label("");
+        ui.label(
+            egui::RichText::new(
+                "Domains: gmail.com, outlook.com, hotmail.com, yahoo.com, icloud.com, aol.com, proton.me, protonmail.com, live.com, msn.com, gmx.com, mail.com, zoho.com, yandex.com, fastmail.com, hey.com",
+            )
+            .size(11.5)
+            .color(crate::widgets::pal(ui).muted),
+        );
         ui.end_row();
         ui.checkbox(&mut p.filter_noise, "Filter noise keywords");
         ui.end_row();

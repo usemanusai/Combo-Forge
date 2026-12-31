@@ -18,9 +18,10 @@ Copy binary to /opt/combo-forge, config to /etc/combo-forge/config.toml, unit to
 
 ## Desktop GUI
 `combo-forge-gui` (or `combo-forge gui`) opens the native egui/eframe window covering
-every feature: run/resume with all pipeline options, watch folder, Telegram bot, HTTP
-API server, run history, credentials browser, Telegram inbox, settings editor, tools
-(explain, archive, ports, selftest, benchmark) and live logs. Double-clicking the
+every feature: Quick clean (simple input file / output directory / filename form with
+progress bar and Show/Hide Log), run/resume with all pipeline options, watch folder,
+Telegram bot, HTTP API server, run history, credentials browser, Telegram inbox,
+settings editor, tools (explain, archive, ports, selftest, benchmark) and live logs. Double-clicking the
 portable `combo-forge.exe` launches the GUI and hides its console window. See
 docs/GUI.md for the full view reference.
 
@@ -32,7 +33,7 @@ exit..." when launched in its own console window (`COMBO_FORGE_NO_PAUSE=1` disab
 pause). Pass `--interactive` (`-i`) to force the console menu.
 
 ## Health
-- GET /health (no auth) -> {"status":"ok","version":"4.1.0","port":...}
+- GET /health (no auth) -> {"status":"ok","version":"4.3.0","port":...}
 - GET /api/status -> inbox + totals + last runs
 - GET /api/runs?limit=20
 - GET /api/runs/{id}

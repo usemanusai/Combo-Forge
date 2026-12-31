@@ -33,8 +33,16 @@ is built; bad patterns fail fast with a named error.
   to disable the bound.
 - `min_pw_len` default 1, `max_pw_len` unset.
 - Domain filters (`filter_domains`, `allow_domains`) match the domain part after
-  `@` of the original login. Generated email variants (`email_variants = true`)
-  are not re-filtered against these lists.
+  `@` of the original login. Generated email variants (`email_variants = true` or
+  `email_variants_all = true`) are not re-filtered against these lists.
+- `email_variants = true` expands bare `username:password` logins into one line per
+  common email domain (gmail.com, outlook.com, hotmail.com, yahoo.com, icloud.com,
+  aol.com, proton.me, protonmail.com, live.com, msn.com, gmx.com, mail.com, zoho.com,
+  yandex.com, fastmail.com, hey.com).
+- `email_variants_all = true` expands every credential to those domains using the
+  local part of the login. Existing email logins are expanded by replacing their
+  domain; the original line is kept when its domain is not one of the common domains.
+  When both flags are set, `email_variants_all` wins.
 - worker count clamped to 1..=32, default = CPU cores.
 - `duplicate_policy` is `first` (default: keep the first occurrence) or `last` (keep the
   last occurrence; earlier entries are replaced at finish). `last` requires buffering

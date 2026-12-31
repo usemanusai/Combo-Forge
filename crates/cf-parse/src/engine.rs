@@ -236,6 +236,7 @@ pub struct Parser {
     custom_re: Option<Regex>,
     pub delimiter: char,
     pub email_variants: bool,
+    pub email_variants_all: bool,
 }
 
 impl Parser {
@@ -268,6 +269,7 @@ impl Parser {
             custom_re,
             delimiter: parse_delim(&opts.delimiter).unwrap_or(':'),
             email_variants: opts.email_variants,
+            email_variants_all: opts.email_variants_all,
             opts,
         })
     }
@@ -568,7 +570,17 @@ impl Parser {
     }
 
     /// email-variant expansion for one credential
+    ///
+    /// - `email_variants`: bare `username:password` logins are expanded to one
+    ///   line per common email domain.
+    /// - `email_variants_all`: every credential is expanded to one line per
+    ///   common email domain using the local part of the login; existing email
+    ///   logins are expanded by replacing their domain, and the original line is
+    ///   kept when its domain is not one of the common domains.
     pub fn expand_entries(&self, cred: &Credential) -> Vec<String> {
+        if self.email_variants_all {
+            return expand_all_domains(cred);
+        }
         if self.email_variants && self.bare_re.is_match(&cred.login) && !cred.login.contains('@') {
             EMAIL_VARIANT_DOMAINS
                 .iter()
@@ -610,7 +622,12 @@ impl Parser {
                 ));
                 out.push_str(&format!("FOLDED KEY   : {}\n", crate::fold::fold_login(&c.login)));
                 out.push_str(&format!("FINAL LINE   : {}\n", c.line()));
-                if self.is_bare(&c.login) {
+                if self.email_variants_all {
+                    out.push_str(&format!(
+                        "NOTE         : email expansion (all lines) gives {} lines\n",
+                        expand_all_domains(&c).len()
+                    ));
+                } else if self.email_variants && self.is_bare(&c.login) {
                     out.push_str(&format!(
                         "NOTE         : bare username -> email expansion gives {} lines\n",
                         EMAIL_VARIANT_DOMAINS.len()
@@ -620,6 +637,26 @@ impl Parser {
         }
         out
     }
+}
+
+fn expand_all_domains(cred: &Credential) -> Vec<String> {
+    let login = cred.login.trim();
+    let (local, existing_domain) = match login.rsplit_once('@') {
+        Some((l, d)) => (l, Some(d.to_ascii_lowercase())),
+        None => (login, None),
+    };
+    let existing_is_common = existing_domain
+        .as_deref()
+        .map(|d| EMAIL_VARIANT_DOMAINS.iter().any(|c| *c == d))
+        .unwrap_or(false);
+    let mut out = Vec::with_capacity(EMAIL_VARIANT_DOMAINS.len() + 1);
+    if existing_domain.is_some() && !existing_is_common {
+        out.push(cred.line());
+    }
+    for d in EMAIL_VARIANT_DOMAINS {
+        out.push(format!("{local}@{d}:{}", cred.password));
+    }
+    out
 }
 
 fn with_reject(mut o: LineOutcome, r: RejectReason) -> LineOutcome {
@@ -697,6 +734,43 @@ mod tests {
         assert_eq!(p.source_host("https://john.smith:pw@real.example").as_deref(), Some("real.example"));
         assert_eq!(p.source_host("www.site.com/a/b/alice@example.com:pw").as_deref(), Some("site.com"));
         assert_eq!(p.source_host("https://site.com/path:dave:pa:ss:word").as_deref(), Some("site.com"));
+    }
+
+    #[test]
+    fn email_variants_expand_bare_logins_only() {
+        let opts = PipelineOptions { email_variants: true, ..PipelineOptions::default() };
+        let p = Parser::new(opts).unwrap();
+        let bare = p.parse_line("alice:secret").credential.unwrap();
+        let exp = p.expand_entries(&bare);
+        assert_eq!(exp.len(), EMAIL_VARIANT_DOMAINS.len());
+        assert!(exp.contains(&"alice@gmail.com:secret".to_string()));
+        assert!(exp.contains(&"alice@outlook.com:secret".to_string()));
+        let email = p.parse_line("alice@company.com:secret").credential.unwrap();
+        assert_eq!(p.expand_entries(&email), vec!["alice@company.com:secret".to_string()]);
+    }
+
+    #[test]
+    fn email_variants_all_expands_every_line() {
+        let opts = PipelineOptions { email_variants_all: true, ..PipelineOptions::default() };
+        let p = Parser::new(opts).unwrap();
+        let bare = p.parse_line("alice:secret").credential.unwrap();
+        let exp = p.expand_entries(&bare);
+        assert_eq!(exp.len(), EMAIL_VARIANT_DOMAINS.len());
+        assert!(exp.contains(&"alice@gmail.com:secret".to_string()));
+        assert!(!exp.contains(&"alice:secret".to_string()));
+
+        let common = p.parse_line("alice@gmail.com:secret").credential.unwrap();
+        let exp = p.expand_entries(&common);
+        assert_eq!(exp.len(), EMAIL_VARIANT_DOMAINS.len());
+        assert!(exp.contains(&"alice@gmail.com:secret".to_string()));
+        assert!(exp.contains(&"alice@outlook.com:secret".to_string()));
+
+        let other = p.parse_line("alice@company.com:secret").credential.unwrap();
+        let exp = p.expand_entries(&other);
+        assert_eq!(exp.len(), EMAIL_VARIANT_DOMAINS.len() + 1);
+        assert_eq!(exp[0], "alice@company.com:secret");
+        assert!(exp.contains(&"alice@gmail.com:secret".to_string()));
+        assert!(exp.contains(&"alice@outlook.com:secret".to_string()));
     }
 
     #[test]

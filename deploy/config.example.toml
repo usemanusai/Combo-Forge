@@ -13,6 +13,7 @@ dedupe_mode = "exact"            # exact | ci | login | login-ci | fold
 dedupe_backend = "memory"        # memory | sqlite | bloom
 duplicate_policy = "first"       # first | last
 email_variants = false
+email_variants_all = false
 filter_noise = false
 noise_keywords = "chrome, edge, firefox, :?, [], t.me/, application, browser, cloud, none, fail"
 strip_url_prefix = false
