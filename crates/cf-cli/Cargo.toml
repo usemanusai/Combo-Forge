@@ -1,0 +1,25 @@
+[package]
+name = "cf-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "combo-forge"
+path = "src/main.rs"
+
+[dependencies]
+cf-core = { path = "../cf-core" }
+cf-parse = { path = "../cf-parse" }
+cf-archive = { path = "../cf-archive" }
+cf-sink = { path = "../cf-sink" }
+cf-store = { path = "../cf-store" }
+cf-pipeline = { path = "../cf-pipeline" }
+cf-telegram = { path = "../cf-telegram" }
+cf-server = { path = "../cf-server" }
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

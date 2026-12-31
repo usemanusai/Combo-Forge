@@ -1,0 +1,21 @@
+[package]
+name = "cf-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cf-core = { path = "../cf-core" }
+cf-parse = { path = "../cf-parse" }
+cf-archive = { path = "../cf-archive" }
+cf-sink = { path = "../cf-sink" }
+cf-store = { path = "../cf-store" }
+crossbeam-channel.workspace = true
+walkdir.workspace = true
+globset.workspace = true
+memmap2.workspace = true
+tempfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true

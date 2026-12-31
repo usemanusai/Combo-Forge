@@ -1,0 +1,10 @@
+[package]
+name = "cf-parse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cf-core = { path = "../cf-core" }
+regex.workspace = true
+serde.workspace = true

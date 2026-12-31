@@ -1,0 +1,14 @@
+[package]
+name = "cf-telegram"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cf-core = { path = "../cf-core" }
+cf-pipeline = { path = "../cf-pipeline" }
+cf-store = { path = "../cf-store" }
+teloxide.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+sha2.workspace = true
