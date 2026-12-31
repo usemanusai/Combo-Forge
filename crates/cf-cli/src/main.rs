@@ -1,3 +1,7 @@
+mod bench;
+mod interactive;
+mod selftest;
+
 use cf_core::config::Config;
 use cf_core::model::{DedupeBackend, DedupeMode, DuplicatePolicy, OutputFormat, SortMode};
 use cf_core::ports::pick_free_port_on;
@@ -17,6 +21,7 @@ use std::sync::Arc;
 struct Cli {
     #[arg(long, global = true)] config: Option<PathBuf>,
     #[arg(long, global = true)] log_level: Option<String>,
+    #[arg(long, short = 'i', global = true)] interactive: bool,
     #[command(subcommand)] cmd: Option<Cmd>,
 }
 
@@ -300,6 +305,32 @@ fn run_cmd(cfg: Config, a: &RunArgs, resume: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn launched_in_own_console() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleProcessList(lpdwprocesslist: *mut u32, dwprocesscount: u32) -> u32;
+    }
+    let mut list = [0u32; 8];
+    let n = unsafe { GetConsoleProcessList(list.as_mut_ptr(), list.len() as u32) };
+    n == 1
+}
+
+#[cfg(not(windows))]
+fn launched_in_own_console() -> bool {
+    false
+}
+
+fn pause_before_exit() {
+    if std::env::var_os("COMBO_FORGE_NO_PAUSE").is_some() || !launched_in_own_console() {
+        return;
+    }
+    print!("\nPress Enter to exit...");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let mut cfg = Config::load_or_default(cli.config.as_deref())?;
@@ -310,9 +341,24 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(cfg.logging.level.clone()));
     let _ = tracing_subscriber::fmt().with_env_filter(env_filter).try_init();
 
-    let cmd = match cli.cmd {
+    let config_path = cli.config.clone().unwrap_or_else(Config::default_path);
+    let result = run_cli(cfg, cli.cmd, config_path, cli.interactive);
+    pause_before_exit();
+    result
+}
+
+fn run_cli(
+    mut cfg: Config,
+    cmd: Option<Cmd>,
+    config_path: PathBuf,
+    force_interactive: bool,
+) -> anyhow::Result<()> {
+    let cmd = match cmd {
         Some(c) => c,
         None => {
+            if force_interactive || std::io::stdin().is_terminal() {
+                return interactive::run_interactive(cfg, config_path).map_err(Into::into);
+            }
             use clap::CommandFactory;
             let mut c = Cli::command();
             c.print_help()?;
@@ -350,50 +396,10 @@ fn main() -> anyhow::Result<()> {
             print!("{}", parser.explain(&line));
         }
         Cmd::Selftest => {
-            cf_parse::selftest::run()?;
-            let store = Store::open_in_memory()?;
-            let id = store.begin_run("selftest", "{}")?;
-            store.insert_credentials(id, &[("a@b.com".into(), "pw".into(), 44, "b.com".into())])?;
-            store.dedupe_insert(id, &["k1".into(), "k2".into()])?;
-            assert!(store.dedupe_contains(id, "k1")?);
-            assert_eq!(store.total_credentials()?, 1);
-            let (iid, ins) = store.inbox_upsert(1, 2, "fid", "x.txt", &cf_core::util::sha256_hex(b"x"), 1, "/tmp/x")?;
-            assert!(ins);
-            store.inbox_mark(iid, "done", Some(id), None)?;
-            println!("CF-STORE SELFTEST OK — schema, credentials, dedupe, inbox verified.");
+            selftest::run_selftest()?;
         }
         Cmd::Bench { n } => {
-            use cf_core::metrics::Stats;
-            use std::time::Instant;
-            let t0 = Instant::now();
-            let parser = cf_parse::Parser::new(cfg.pipeline.clone())?;
-            let mut stats = Stats::default();
-            let mut entries: Vec<String> = Vec::new();
-            let mut rng = cf_core::util::SplitMix64::new(7);
-            for i in 0..n {
-                let k = rng.next() % 4;
-                let user = format!("user{}", i % 97);
-                let pw = format!("Pw{}!x{}", i, rng.next() % 1000);
-                let line = match k {
-                    0 => format!("https://www.site{}.com/{}/{}@gmail.com:{}", i % 50, user, user, pw),
-                    1 => format!("{}@yahoo.com:{}", user, pw),
-                    2 => format!("https://site{}.com {}:{}", i % 20, user, pw),
-                    _ => format!("{} | {}", user, pw),
-                };
-                let oc = parser.parse_line(&line);
-                stats.total_input += 1;
-                if let Some(c) = oc.credential {
-                    stats.cleaned_combos += 1;
-                    entries.push(c.line());
-                }
-            }
-            let dt = t0.elapsed().as_secs_f64();
-            println!(
-                "bench: {n} lines in {dt:.3}s -> {:.0} lines/sec, {} combos",
-                n as f64 / dt.max(1e-9),
-                stats.cleaned_combos
-            );
-            let _ = entries;
+            bench::run_bench(&cfg, n)?;
         }
         Cmd::Ports { preferred } => {
             let p = preferred.unwrap_or(cfg.server.preferred_port);

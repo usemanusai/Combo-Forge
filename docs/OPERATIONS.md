@@ -16,8 +16,15 @@ Copy binary to /opt/combo-forge, config to /etc/combo-forge/config.toml, unit to
     systemctl daemon-reload
     systemctl enable --now combo-forge
 
+## Interactive console
+Running `combo-forge` with no subcommand from a terminal opens the interactive console
+(menu: run, resume, watch, bot, serve, selftest, bench, history, settings). The same
+menu opens when the portable `combo-forge.exe` is double-clicked; the process pauses
+with "Press Enter to exit..." when launched in its own console window
+(`COMBO_FORGE_NO_PAUSE=1` disables the pause).
+
 ## Health
-- GET /health (no auth) -> {"status":"ok","version":"4.0.0","port":...}
+- GET /health (no auth) -> {"status":"ok","version":"4.0.1","port":...}
 - GET /api/status -> inbox + totals + last runs
 - GET /api/runs?limit=20
 - GET /api/runs/{id}
