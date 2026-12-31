@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "cf-archive"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "bzip2",
  "cf-core",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "cf-cli"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "anyhow",
  "cf-archive",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "cf-core"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "chrono",
  "serde",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "cf-parse"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "cf-core",
  "regex",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "cf-pipeline"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "cf-archive",
  "cf-core",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "cf-server"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "axum",
  "cf-core",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "cf-sink"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "cf-core",
  "cf-parse",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "cf-store"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "cf-core",
  "chrono",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "cf-telegram"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "cf-core",
  "cf-pipeline",

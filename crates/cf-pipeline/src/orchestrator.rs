@@ -7,7 +7,7 @@ use cf_archive::Expander;
 use cf_core::checkpoint::Checkpoint;
 use cf_core::config::Config;
 use cf_core::metrics::Stats;
-use cf_core::model::{OutputFormat, SortMode};
+use cf_core::model::{DuplicatePolicy, OutputFormat, SortMode};
 use cf_core::util::sha256_hex;
 use cf_core::{CfError, Result};
 use cf_parse::engine::{detect_delimiter, parse_delim, Parser};
@@ -157,6 +157,12 @@ impl Pipeline {
                                 .into(),
                         ));
                     }
+                    if opts.deduplicate && opts.duplicate_policy == DuplicatePolicy::Last {
+                        return Err(CfError::Pipeline(
+                            "resume is not supported with duplicate_policy=last (earlier output entries cannot be replaced)"
+                                .into(),
+                        ));
+                    }
                     let ck = Checkpoint::load(cp)?;
                     if ck.options_hash != options_hash {
                         return Err(CfError::Pipeline(
@@ -252,7 +258,8 @@ impl Pipeline {
         let (parsed_tx, parsed_rx) = bounded::<Parsed>(opts.queue_depth.max(1));
 
         // ── deduper (with resume preload) ────────────────────────────
-        let mut deduper = Deduper::build(&opts, self.store.clone(), run_id);
+        let last_policy = opts.deduplicate && opts.duplicate_policy == DuplicatePolicy::Last;
+        let mut deduper = if last_policy { None } else { Deduper::build(&opts, self.store.clone(), run_id) };
         if req.resume {
             if let (Some(d), Some(op)) = (deduper.as_mut(), &output_path) {
                 if op.exists() && out_fmt == OutputFormat::Txt {

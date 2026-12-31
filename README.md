@@ -1,4 +1,4 @@
-# combo-forge v4.0.1
+# combo-forge v4.0.2
 
 Rust workspace that replaces `combo_cleaner.py`: streaming, multi-file/archive ingestion,
 SQLite ledger, resumable runs, Telegram live pipeline, HTTP status/control API.
@@ -22,6 +22,9 @@ Double-clicking it opens an interactive console menu instead of closing immediat
     7) Run benchmark
     8) Show run history
     9) Settings & configuration
+   10) Explain a line
+   11) Extract an archive
+   12) Pick a free port
     0) Exit
 
 The menu drives the real pipeline, store, bot and API server; settings can be edited
@@ -60,9 +63,9 @@ entry and byte caps), or piped stdin.
   (--chunk-lines); stdout (report goes to stderr when credentials go to stdout).
 - Durable: checkpoint file next to output; `combo-forge resume` replays dedupe state
   and skips fingerprinted sources; SQLite runs/credentials/history. Resume is rejected
-  when sorting or sampling is enabled.
+  when sorting, sampling or `duplicate_policy=last` is enabled.
 - Telegram: documents + pasted text, live or interval mode, dedupe by sha256, retries,
-  chat commands /status /stats /interval /mode /run.
+  chat commands /status /stats /interval /mode /run /cancel.
 - API: `serve` on a probed non-standard port: /health /api/status /api/runs
   /api/credentials /api/run /api/cancel (optional Bearer token).
 - Parallax: `explain` traces any line; `ports` picks a free port; `history` shows runs.
@@ -77,7 +80,8 @@ entry and byte caps), or piped stdin.
 4. Each document/text message -> spool dir -> archive auto-extract -> pipeline ->
    spool/processed/<inbox_id>_<name>_cleaned.txt + SQLite credentials rows; bot replies stats.
 5. Interrupted jobs are retried (5 attempts), identical files (sha256) are ignored,
-   pending/processing/failed counts are in /status.
+   pending/processing/failed counts are in /status. /cancel stops the active run after
+   the current batch; cancelled items are retried by /run.
 
 ## HTTP API (custom port)
 `combo-forge serve` binds server.preferred_port (default 27431) or the next free port

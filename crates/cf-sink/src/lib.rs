@@ -4,6 +4,7 @@ use cf_core::{CfError, Result};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub trait Sink: Send {
     fn write_lines(&mut self, lines: &[String]) -> Result<()>;
@@ -30,8 +31,10 @@ impl Default for SinkOptions {
 }
 
 fn temp_sibling(path: &Path) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let mut s = path.as_os_str().to_os_string();
-    s.push(format!(".tmp.{}", std::process::id()));
+    s.push(format!(".tmp.{}.{}", std::process::id(), n));
     PathBuf::from(s)
 }
 

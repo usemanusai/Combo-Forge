@@ -2,10 +2,11 @@ use cf_core::config::Config;
 use cf_core::model::{OutputFormat, TgMode};
 use cf_core::util::{now_iso, sanitize_filename, sha256_file};
 use cf_core::{CfError, Result};
-use cf_pipeline::runner::run_once;
+use cf_pipeline::runner::run_once_with_cancel;
 use cf_pipeline::RunRequest;
 use cf_store::Store;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use teloxide::net::Download;
 use teloxide::prelude::*;
@@ -18,6 +19,7 @@ pub struct BotState {
     pub run_lock: AsyncMutex<()>,
     pub spool: PathBuf,
     pub out_dir: PathBuf,
+    pub cancel: Arc<AtomicBool>,
 }
 
 fn effective_interval(state: &BotState) -> u64 {
@@ -65,6 +67,7 @@ pub async fn run_bot(cfg: Arc<Config>) -> Result<()> {
         run_lock: AsyncMutex::new(()),
         spool: spool.clone(),
         out_dir: out_dir.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
     });
 
     let worker_state = state.clone();
@@ -152,6 +155,7 @@ async fn on_message(bot: Bot, msg: Message, state: Arc<BotState>) -> ResponseRes
                     let name2 = name.clone();
                     tokio::spawn(async move {
                         if st.store.inbox_claim_id(inbox_id).unwrap_or(false) {
+                            st.cancel.store(false, Ordering::SeqCst);
                             let _ = process_inbox_item(&st, &b, Some(chat_id), inbox_id, &local2, &name2).await;
                         }
                     });
@@ -193,6 +197,7 @@ async fn on_message(bot: Bot, msg: Message, state: Arc<BotState>) -> ResponseRes
                     let local2 = local.clone();
                     tokio::spawn(async move {
                         if st.store.inbox_claim_id(inbox_id).unwrap_or(false) {
+                            st.cancel.store(false, Ordering::SeqCst);
                             let _ = process_inbox_item(&st, &b, Some(chat_id), inbox_id, &local2, "message.txt").await;
                         }
                     });
@@ -264,10 +269,21 @@ async fn process_inbox_item(
         cancelled_out: None,
     };
     let store_for_run = store.clone();
-    let res = tokio::task::spawn_blocking(move || run_once(cfg, Some(store_for_run), req, None))
+    let cancel = state.cancel.clone();
+    let res = tokio::task::spawn_blocking(move || run_once_with_cancel(cfg, Some(store_for_run), req, None, cancel))
         .await
         .map_err(|e| CfError::Other(format!("join error: {e}")))?;
     match res {
+        Ok(rep) if rep.cancelled => {
+            store.inbox_mark(inbox_id, "cancelled", rep.run_id, Some("cancelled by /cancel")).ok();
+            tracing::info!("cancelled {}", name);
+            if state.cfg.telegram.reply_on_finish {
+                if let Some(chat) = reply_chat {
+                    let _ = bot.send_message(ChatId(chat), format!("cancelled: {name}")).await;
+                }
+            }
+            Ok(())
+        }
         Ok(rep) => {
             if rep.stats.failed_files > 0 {
                 let msg = rep
@@ -337,7 +353,16 @@ async fn inbox_worker_loop(state: Arc<BotState>, token: String) {
             continue;
         }
         tracing::info!("interval worker: {} pending item(s)", items.len());
-        for it in items {
+        state.cancel.store(false, Ordering::SeqCst);
+        let mut iter = items.into_iter();
+        while let Some(it) = iter.next() {
+            if state.cancel.load(Ordering::SeqCst) {
+                state.store.inbox_requeue(it.id).ok();
+                for rest in iter.by_ref() {
+                    state.store.inbox_requeue(rest.id).ok();
+                }
+                break;
+            }
             let path = PathBuf::from(&it.local_path);
             if !path.exists() {
                 state.store.inbox_mark(it.id, "failed", None, Some("spool file missing")).ok();
@@ -353,7 +378,7 @@ async fn handle_command(bot: &Bot, msg: &Message, text: &str, state: &Arc<BotSta
     let mut parts = text.split_whitespace();
     let cmd = parts.next().unwrap_or("").split('@').next().unwrap_or("").to_ascii_lowercase();
     let reply = match cmd.as_str() {
-        "/start" | "/help" => "combo-forge bot\nsend files (.txt .zip .rar .7z .gz .tar …) or paste credential lines.\ncommands:\n/status — inbox + totals\n/stats — last runs\n/interval <secs> — set the polling cadence\n/mode <live|interval|both>\n/run — process pending now\n/ping".to_string(),
+        "/start" | "/help" => "combo-forge bot\nsend files (.txt .zip .rar .7z .gz .tar …) or paste credential lines.\ncommands:\n/status — inbox + totals\n/stats — last runs\n/interval <secs> — set the polling cadence\n/mode <live|interval|both>\n/run — process pending now (also retries cancelled items)\n/cancel — stop the active run\n/ping".to_string(),
         "/ping" => "pong".to_string(),
         "/status" => {
             let (pending, done, failed) = state.store.inbox_counts().unwrap_or((0, 0, 0));
@@ -387,13 +412,32 @@ async fn handle_command(bot: &Bot, msg: &Message, text: &str, state: &Arc<BotSta
             },
             None => "usage: /mode live|interval|both".to_string(),
         },
+        "/cancel" => {
+            if state.run_lock.try_lock().is_ok() {
+                state.cancel.store(false, Ordering::SeqCst);
+                "nothing is running".to_string()
+            } else {
+                state.cancel.store(true, Ordering::SeqCst);
+                "cancel requested — the active run stops after the current batch".to_string()
+            }
+        }
         "/run" => {
+            state.store.inbox_requeue_cancelled().ok();
             let items = state.store.inbox_claim(25).unwrap_or_default();
             let n = items.len();
             let st = state.clone();
             let b = bot.clone();
             tokio::spawn(async move {
-                for it in items {
+                st.cancel.store(false, Ordering::SeqCst);
+                let mut iter = items.into_iter();
+                while let Some(it) = iter.next() {
+                    if st.cancel.load(Ordering::SeqCst) {
+                        st.store.inbox_requeue(it.id).ok();
+                        for rest in iter.by_ref() {
+                            st.store.inbox_requeue(rest.id).ok();
+                        }
+                        break;
+                    }
                     let p = PathBuf::from(&it.local_path);
                     if !p.exists() {
                         st.store.inbox_mark(it.id, "failed", None, Some("spool file missing")).ok();

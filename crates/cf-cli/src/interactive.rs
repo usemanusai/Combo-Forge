@@ -32,6 +32,9 @@ pub fn run_interactive(mut cfg: Config, config_path: PathBuf) -> Result<()> {
             "7" => action_bench(&cfg, &mut input),
             "8" => action_history(&cfg),
             "9" => action_config(&mut cfg, &config_path, &mut input),
+            "10" => action_explain(&cfg, &mut input),
+            "11" => action_archive(&mut input),
+            "12" => action_ports(&cfg, &mut input),
             "0" | "q" | "quit" | "exit" => {
                 println!("\nbye.");
                 return Ok(());
@@ -79,6 +82,9 @@ fn print_menu() {
     println!("  7) Run benchmark");
     println!("  8) Show run history");
     println!("  9) Settings & configuration");
+    println!(" 10) Explain a line");
+    println!(" 11) Extract an archive");
+    println!(" 12) Pick a free port");
     println!("  0) Exit");
     println!();
 }
@@ -512,5 +518,60 @@ fn edit_pipeline_defaults(cfg: &mut Config, input: &mut impl BufRead) -> Result<
     let sample = prompt_default(input, "Sample size (empty = off)", &sample_default)?;
     cfg.pipeline.sample = parse_opt_usize(&sample, "sample")?;
     cfg.validate()?;
+    Ok(())
+}
+
+fn action_explain(cfg: &Config, input: &mut impl BufRead) -> Result<()> {
+    println!();
+    println!("Explain a line");
+    println!("{}", "-".repeat(MENU_WIDTH));
+    let line = prompt(input, "Line to trace: ")?;
+    if line.is_empty() {
+        return Err(CfError::Config("no line given".into()));
+    }
+    let parser = cf_parse::Parser::new(cfg.pipeline.clone())?;
+    print!("{}", parser.explain(&line));
+    Ok(())
+}
+
+fn action_archive(input: &mut impl BufRead) -> Result<()> {
+    println!();
+    println!("Extract an archive");
+    println!("{}", "-".repeat(MENU_WIDTH));
+    let file = prompt(input, "Archive path: ")?;
+    if file.is_empty() {
+        return Err(CfError::Config("no archive given".into()));
+    }
+    let out = prompt_default(input, "Output folder", "expanded")?;
+    let out_dir = PathBuf::from(&out);
+    let stats = cf_archive::expand_archive_to_dir(Path::new(&file), &out_dir)?;
+    println!(
+        "expanded {} -> {} ({} archive(s), {} entries, {}, {} leaf file(s))",
+        file,
+        out_dir.display(),
+        stats.archives_expanded,
+        stats.archive_entries,
+        human_bytes(stats.archive_bytes),
+        stats.output_lines
+    );
+    Ok(())
+}
+
+fn action_ports(cfg: &Config, input: &mut impl BufRead) -> Result<()> {
+    println!();
+    println!("Pick a free port");
+    println!("{}", "-".repeat(MENU_WIDTH));
+    let preferred_str = prompt_default(input, "Preferred port", &cfg.server.preferred_port.to_string())?;
+    let preferred = preferred_str
+        .parse::<u16>()
+        .map_err(|_| CfError::Config(format!("invalid port '{preferred_str}'")))?;
+    let chosen = pick_free_port_on(&cfg.server.host, preferred)?;
+    println!(
+        "host={} preferred={} chosen={} reserved={}",
+        cfg.server.host,
+        preferred,
+        chosen,
+        cf_core::ports::is_reserved(chosen)
+    );
     Ok(())
 }

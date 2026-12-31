@@ -6,16 +6,16 @@ file, startup uses defaults rather than falling back to `./combo-forge.toml`.
 Every key is optional; see deploy/config.example.toml.
 
 ## Environment overrides
-- COMBO_FORGE_WORKERS
+- COMBO_FORGE_WORKERS (integer >= 1; invalid or zero is a startup error)
 - COMBO_FORGE_OUTPUT
 - COMBO_FORGE_STORE
 - COMBO_FORGE_RECORD
 - COMBO_FORGE_LOG
-- COMBO_FORGE_PORT
+- COMBO_FORGE_PORT (u16; invalid is a startup error)
 - COMBO_FORGE_API_TOKEN
 - COMBO_FORGE_TG_TOKEN (or TELOXIDE_TOKEN)
 - COMBO_FORGE_TG_CHATS (comma-separated chat ids; any malformed entry is a startup error)
-- COMBO_FORGE_TG_INTERVAL
+- COMBO_FORGE_TG_INTERVAL (seconds; invalid is a startup error)
 - COMBO_FORGE_TG_MODE
 - COMBO_FORGE_TG_SPOOL
 
@@ -36,3 +36,8 @@ is built; bad patterns fail fast with a named error.
   `@` of the original login. Generated email variants (`email_variants = true`)
   are not re-filtered against these lists.
 - worker count clamped to 1..=32, default = CPU cores.
+- `duplicate_policy` is `first` (default: keep the first occurrence) or `last` (keep the
+  last occurrence; earlier entries are replaced at finish). `last` requires buffering
+  the deduplicated output and is rejected together with `resume`.
+- Empty environment values are ignored; non-empty invalid values fail startup with a
+  named error.

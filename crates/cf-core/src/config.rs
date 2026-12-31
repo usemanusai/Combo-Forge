@@ -390,10 +390,8 @@ impl Config {
     pub fn apply_env(&mut self) -> Result<()> {
         use crate::util::parse_yes;
         if let Ok(v) = std::env::var("COMBO_FORGE_WORKERS") {
-            if let Ok(n) = v.parse::<usize>() {
-                if n > 0 {
-                    self.pipeline.workers = n;
-                }
+            if let Some(n) = parse_env_workers(&v)? {
+                self.pipeline.workers = n;
             }
         }
         if let Ok(v) = std::env::var("COMBO_FORGE_OUTPUT") {
@@ -409,7 +407,7 @@ impl Config {
             self.logging.level = v;
         }
         if let Ok(v) = std::env::var("COMBO_FORGE_PORT") {
-            if let Ok(n) = v.parse::<u16>() {
+            if let Some(n) = parse_env_port(&v)? {
                 self.server.preferred_port = n;
             }
         }
@@ -438,7 +436,7 @@ impl Config {
             self.telegram.allowed_chat_ids = ids;
         }
         if let Ok(v) = std::env::var("COMBO_FORGE_TG_INTERVAL") {
-            if let Ok(n) = v.parse::<u64>() {
+            if let Some(n) = parse_env_interval(&v)? {
                 self.telegram.interval_secs = n;
             }
         }
@@ -452,9 +450,61 @@ impl Config {
     }
 }
 
+fn parse_env_workers(v: &str) -> Result<Option<usize>> {
+    let t = v.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let n = t
+        .parse::<usize>()
+        .map_err(|_| CfError::Config(format!("COMBO_FORGE_WORKERS: invalid value '{t}'")))?;
+    if n == 0 {
+        return Err(CfError::Config("COMBO_FORGE_WORKERS: must be >= 1".into()));
+    }
+    Ok(Some(n))
+}
+
+fn parse_env_port(v: &str) -> Result<Option<u16>> {
+    let t = v.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let n = t
+        .parse::<u16>()
+        .map_err(|_| CfError::Config(format!("COMBO_FORGE_PORT: invalid port '{t}'")))?;
+    Ok(Some(n))
+}
+
+fn parse_env_interval(v: &str) -> Result<Option<u64>> {
+    let t = v.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let n = t
+        .parse::<u64>()
+        .map_err(|_| CfError::Config(format!("COMBO_FORGE_TG_INTERVAL: invalid seconds '{t}'")))?;
+    Ok(Some(n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_parsers_reject_invalid_values() {
+        assert!(parse_env_workers("abc").is_err());
+        assert!(parse_env_workers("0").is_err());
+        assert_eq!(parse_env_workers("4").unwrap(), Some(4));
+        assert_eq!(parse_env_workers("  ").unwrap(), None);
+        assert!(parse_env_port("99999").is_err());
+        assert!(parse_env_port("notaport").is_err());
+        assert_eq!(parse_env_port("25000").unwrap(), Some(25000));
+        assert_eq!(parse_env_port("").unwrap(), None);
+        assert!(parse_env_interval("-5").is_err());
+        assert!(parse_env_interval("fast").is_err());
+        assert_eq!(parse_env_interval("30").unwrap(), Some(30));
+        assert_eq!(parse_env_interval(" ").unwrap(), None);
+    }
 
     #[test]
     fn example_config_loads_and_preserves_defaults() {
