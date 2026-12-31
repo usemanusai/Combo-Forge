@@ -496,6 +496,27 @@ impl Store {
         Ok(())
     }
 
+    pub fn inbox_requeue(&self, id: i64) -> Result<()> {
+        let c = self.lock();
+        c.execute(
+            "UPDATE telegram_inbox SET status='pending', attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END WHERE id=?1 AND status='processing'",
+            params![id],
+        )
+        .map_err(|e| CfError::Store(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn inbox_requeue_cancelled(&self) -> Result<usize> {
+        let c = self.lock();
+        let n = c
+            .execute(
+                "UPDATE telegram_inbox SET status='pending', attempts=0, error=NULL WHERE status='cancelled'",
+                [],
+            )
+            .map_err(|e| CfError::Store(e.to_string()))?;
+        Ok(n)
+    }
+
     pub fn inbox_counts(&self) -> Result<(i64, i64, i64)> {
         let c = self.lock();
         let pending: i64 = c

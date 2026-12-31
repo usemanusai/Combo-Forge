@@ -18,19 +18,28 @@ Copy binary to /opt/combo-forge, config to /etc/combo-forge/config.toml, unit to
 
 ## Interactive console
 Running `combo-forge` with no subcommand from a terminal opens the interactive console
-(menu: run, resume, watch, bot, serve, selftest, bench, history, settings). The same
+(menu: run, resume, watch, bot, serve, selftest, bench, history, settings, explain a
+line, extract an archive, pick a free port). The same
 menu opens when the portable `combo-forge.exe` is double-clicked; the process pauses
 with "Press Enter to exit..." when launched in its own console window
 (`COMBO_FORGE_NO_PAUSE=1` disables the pause).
 
 ## Health
-- GET /health (no auth) -> {"status":"ok","version":"4.0.1","port":...}
+- GET /health (no auth) -> {"status":"ok","version":"4.0.2","port":...}
 - GET /api/status -> inbox + totals + last runs
 - GET /api/runs?limit=20
 - GET /api/runs/{id}
 - GET /api/credentials?limit=100&offset=0&q=needle
 - POST /api/run {"inputs":[...],"label":"...","output":"..."}
 - POST /api/cancel
+
+## Telegram bot commands
+/status, /stats, /interval <secs>, /mode <live|interval|both>, /run (also retries
+cancelled items), /cancel (stops the active run after the current batch), /ping.
+
+## Resume limits
+Resume is rejected when sorting, sampling or duplicate_policy=last is enabled, because
+the global output order or earlier entries cannot be restored.
 
 ## SQLite tables
 runs, credentials, dedupe_keys, telegram_inbox, history, kv, schema_version.
