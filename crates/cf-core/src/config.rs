@@ -63,6 +63,7 @@ where
 #[serde(default)]
 pub struct PipelineOptions {
     pub email_variants: bool,
+    pub email_variants_all: bool,
     #[serde(deserialize_with = "de_list")]
     pub filter_domains: Vec<String>,
     #[serde(deserialize_with = "de_list")]
@@ -110,6 +111,7 @@ impl Default for PipelineOptions {
     fn default() -> Self {
         Self {
             email_variants: false,
+            email_variants_all: false,
             filter_domains: Vec::new(),
             allow_domains: Vec::new(),
             allow_source: Vec::new(),

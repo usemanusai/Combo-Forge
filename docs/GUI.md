@@ -24,6 +24,18 @@ CLI and terminal console: `cf-pipeline`, `cf-store`, `cf-parse`, `cf-archive`,
   five seconds.
 
 ## Views
+### Quick clean
+The default tab mirrors the classic simple form: **Select Input File**, **Select Output
+Directory**, **Output Filename**, a green progress bar, **Start Processing** (with
+Cancel while running) and a **Show Log / Hide Log** toggle. The log shows live
+"Processed N lines..." updates, the completion line with the final output path and a
+one-line summary (input lines, clean combos, output lines, duplicates, invalid, elapsed).
+The output filename is pre-filled as `<input-stem>-cleaned.txt` when a file is picked.
+Two checkboxes control email expansion: **Add common email addresses for bare usernames
+(username:password)** and **Add common email addresses for ALL lines (expand existing
+emails too)**. The tab uses the saved configuration for everything else; every advanced
+option lives in Run pipeline.
+
 ### Overview
 Stat tiles for runs, stored credentials and inbox counts; quick-action buttons; live
 progress for an active run with cancel; watcher, bot and API status; recent runs table
@@ -33,8 +45,9 @@ progress for an active run with cancel; watcher, bot and API status; recent runs
 - Inputs: add files, folders or globs; remove or clear; drag and drop files onto the
   window to append them.
 - Options tabs: Output (path, format, sharding, report path, HTML preview lines,
-  checkpoint, SQLite table), Parsing (email variants, noise filter, keywords, URL
-  stripping, delimiter, space pairs, domain and source allow/block lists), Filters
+  checkpoint, SQLite table), Parsing (email expansion for bare usernames and for ALL
+  lines, noise filter, keywords, URL stripping, delimiter, space pairs, domain and
+  source allow/block lists), Filters
   (length bounds, password policy, strength range, include/exclude/custom regex),
   Dedupe (toggle, mode, backend, first/last policy, bloom sizing), Limits & sampling
   (sort, limit, sample, seed), Archives (auto-extract, depth, entry/byte caps, temp

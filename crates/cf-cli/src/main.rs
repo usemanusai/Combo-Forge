@@ -60,6 +60,7 @@ struct RunArgs {
     #[arg(long)] no_store: bool,
     #[arg(long)] workers: Option<usize>,
     #[arg(long)] email_variants: bool,
+    #[arg(long)] email_variants_all: bool,
     #[arg(long)] domains: Option<String>,
     #[arg(long)] allow_domains: Option<String>,
     #[arg(long)] source: Option<String>,
@@ -105,6 +106,9 @@ fn apply_args(cfg: &mut Config, a: &RunArgs) -> Result<()> {
     }
     if a.email_variants {
         p.email_variants = true;
+    }
+    if a.email_variants_all {
+        p.email_variants_all = true;
     }
     if let Some(d) = &a.domains {
         p.filter_domains = cf_core::config::split_list_pub(d);

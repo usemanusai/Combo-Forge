@@ -20,6 +20,7 @@ pub fn lock<T>(m: &Shared<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
+    Quick,
     Overview,
     Run,
     Watch,
@@ -34,7 +35,8 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 11] = [
+    pub const ALL: [View; 12] = [
+        View::Quick,
         View::Overview,
         View::Run,
         View::Watch,
@@ -50,6 +52,7 @@ impl View {
 
     pub fn title(&self) -> &'static str {
         match self {
+            View::Quick => "Quick clean",
             View::Overview => "Overview",
             View::Run => "Run pipeline",
             View::Watch => "Watch folder",
@@ -66,6 +69,7 @@ impl View {
 
     pub fn subtitle(&self) -> &'static str {
         match self {
+            View::Quick => "Select an input file, an output directory and a filename, then start processing",
             View::Overview => "Workspace status, totals and quick actions",
             View::Run => "Clean files, folders, globs and archives with the full pipeline option set",
             View::Watch => "Poll a folder and clean every new or changed file into an output folder",
@@ -77,6 +81,52 @@ impl View {
             View::Settings => "Edit and persist combo-forge.toml",
             View::Tools => "Explain lines, extract archives, pick ports, selftest and benchmark",
             View::Logs => "Live application log stream",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct QuickOutcome {
+    pub output: PathBuf,
+    pub report_text: String,
+    pub stats: Stats,
+    pub cancelled: bool,
+}
+
+pub struct QuickState {
+    pub input_file: String,
+    pub output_dir: String,
+    pub output_filename: String,
+    pub email_variants: bool,
+    pub email_variants_all: bool,
+    pub running: bool,
+    pub cancel: Arc<AtomicBool>,
+    pub progress: Shared<Option<ProgressSnapshot>>,
+    pub log: Shared<Vec<String>>,
+    pub outcome: Shared<Option<Result<QuickOutcome, String>>>,
+    pub show_log: bool,
+    pub last_output: Option<PathBuf>,
+    pub last_error: Option<String>,
+    pub started: Option<Instant>,
+}
+
+impl Default for QuickState {
+    fn default() -> Self {
+        Self {
+            input_file: String::new(),
+            output_dir: String::new(),
+            output_filename: String::new(),
+            email_variants: false,
+            email_variants_all: false,
+            running: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: shared(None),
+            log: shared(Vec::new()),
+            outcome: shared(None),
+            show_log: false,
+            last_output: None,
+            last_error: None,
+            started: None,
         }
     }
 }

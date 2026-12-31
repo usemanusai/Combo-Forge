@@ -1,4 +1,4 @@
-# combo-forge v4.1.0
+# combo-forge v4.3.0
 
 Rust workspace that replaces `combo_cleaner.py`: streaming, multi-file/archive ingestion,
 SQLite ledger, resumable runs, Telegram live pipeline, HTTP status/control API.
@@ -14,6 +14,10 @@ SQLite ledger, resumable runs, Telegram live pipeline, HTTP status/control API.
 `combo-forge-gui.exe` is a standalone native desktop application (egui 0.38 / eframe,
 OpenGL backend, static MSVC runtime) that covers every feature of the CLI and console:
 
+- **Quick clean** — the simple one-file workflow as its own tab (opens first): Select
+  Input File, Select Output Directory, Output Filename, two email-expansion checkboxes
+  (bare usernames only / ALL lines including existing emails), green progress bar,
+  Start Processing, Cancel and a Show/Hide Log toggle with live progress lines.
 - **Overview** — totals (runs, credentials, inbox), active task status, quick actions,
   recent runs, workspace summary and a live log preview.
 - **Run pipeline** — inputs (files, folders, globs, drag-and-drop), output path/format,
@@ -87,7 +91,10 @@ entry and byte caps), or piped stdin.
   against the extraction root.
 - Parsing: URL/www./user:pass@host stripping, ": | ; TAB ," delimiter auto-detect,
   UTF-16/BOM, unicode ZW/BOM strip, colon passwords, metadata junk rejection
-  (Profile:Default), custom regex mode, include/exclude regex.
+  (Profile:Default), custom regex mode, include/exclude regex. Email expansion:
+  `--email-variants` adds common email domains for bare `username:password` lines;
+  `--email-variants-all` adds them for every line and expands existing email logins
+  (keeping the original when its domain is not one of the common domains).
 - Filters: domain block/allow (matched on the email domain), source-host allow/block,
   noise keywords, pw length/digit/upper/symbol, 0–100 strength gate, length bounds.
 - Dedupe: exact / case-insensitive / login / login-ci / email-fold (gmail dots, +tags,

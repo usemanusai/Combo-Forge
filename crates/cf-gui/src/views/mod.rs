@@ -5,6 +5,7 @@ pub mod history;
 pub mod inbox;
 pub mod logs;
 pub mod overview;
+pub mod quick;
 pub mod run;
 pub mod server;
 pub mod settings;

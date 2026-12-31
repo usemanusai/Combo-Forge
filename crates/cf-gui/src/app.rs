@@ -95,6 +95,7 @@ pub struct ComboForgeApp {
     pub view: View,
     pub theme: ThemeMode,
     pub logs: LogBuffer,
+    pub quick: QuickState,
     pub run: RunState,
     pub run_form: RunForm,
     pub watch: WatchState,
@@ -152,9 +153,10 @@ impl ComboForgeApp {
             config_path,
             cfg_dirty: false,
             store: None,
-            view: View::Overview,
+            view: View::Quick,
             theme: ThemeMode::Dark,
             logs,
+            quick: QuickState::default(),
             run: RunState::default(),
             watch: WatchState::default(),
             api: ApiState::default(),
@@ -165,6 +167,8 @@ impl ComboForgeApp {
             toast: None,
             last_tick: Instant::now(),
         };
+        app.quick.email_variants = app.cfg.pipeline.email_variants;
+        app.quick.email_variants_all = app.cfg.pipeline.email_variants_all;
         app.open_store();
         app.refresh_overview();
         app.refresh_history();
@@ -340,6 +344,7 @@ impl ComboForgeApp {
 
     pub fn on_view_changed(&mut self) {
         match self.view {
+            View::Quick => {}
             View::Overview => self.refresh_overview(),
             View::History => self.refresh_history(),
             View::Credentials => self.refresh_creds(),
@@ -366,6 +371,8 @@ impl ComboForgeApp {
             Ok(()) => {
                 let store_changed = new_cfg.store.path != self.cfg.store.path;
                 self.cfg = new_cfg;
+                self.quick.email_variants = self.cfg.pipeline.email_variants;
+                self.quick.email_variants_all = self.cfg.pipeline.email_variants_all;
                 self.cfg_dirty = false;
                 self.settings.error = None;
                 self.settings.saved_at = Some(cf_core::util::now_iso());
@@ -434,6 +441,35 @@ impl ComboForgeApp {
     }
 
     pub fn poll_tasks(&mut self, _ctx: &egui::Context) {
+        if self.quick.running {
+            let outcome = lock(&self.quick.outcome).take();
+            if let Some(res) = outcome {
+                self.quick.running = false;
+                match res {
+                    Ok(out) => {
+                        self.quick.last_output = Some(out.output.clone());
+                        self.quick.last_error = None;
+                        if out.cancelled {
+                            self.notify("processing cancelled", ToastKind::Info);
+                        } else {
+                            self.notify(
+                                format!("processing complete: {} lines", out.stats.output_lines),
+                                ToastKind::Success,
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        self.quick.last_error = Some(e.clone());
+                        self.notify(format!("processing failed: {e}"), ToastKind::Error);
+                    }
+                }
+                self.refresh_overview();
+                self.refresh_history();
+                if self.creds.loaded {
+                    self.refresh_creds();
+                }
+            }
+        }
         if self.run.running {
             let outcome = lock(&self.run.outcome).take();
             if let Some(res) = outcome {
@@ -647,6 +683,7 @@ impl ComboForgeApp {
             ui.separator();
             ui.add_space(6.0);
             match self.view {
+                View::Quick => views::quick::render(self, ui),
                 View::Overview => views::overview::render(self, ui),
                 View::Run => views::run::render(self, ui),
                 View::Watch => views::watch::render(self, ui),
@@ -749,6 +786,25 @@ mod tests {
     }
 
     #[test]
+    fn quick_start_requires_input_dir_and_filename() {
+        let (mut app, _dir) = test_app();
+        let ctx = egui::Context::default();
+        app.quick.input_file = "missing.txt".into();
+        app.quick.output_dir = "out".into();
+        app.quick.output_filename = "cleaned.txt".into();
+        crate::views::quick::start_processing(&mut app, &ctx);
+        assert!(!app.quick.running);
+        assert!(app.quick.last_error.is_none());
+    }
+
+    #[test]
+    fn quick_output_path_joins_dir_and_name() {
+        let joined = crate::actions::quick_output_path("C:/out", "cleaned.txt");
+        assert_eq!(joined, PathBuf::from("C:/out").join("cleaned.txt"));
+        assert_eq!(crate::actions::quick_output_path("", "cleaned.txt"), PathBuf::from("cleaned.txt"));
+    }
+
+    #[test]
     fn run_form_add_input_deduplicates() {
         let mut form = RunForm::from_config(&Config::default());
         form.add_input("  a.txt ");
@@ -785,5 +841,79 @@ mod tests {
         app.save_settings();
         assert!(app.settings.error.is_some());
         assert!(!app.config_path.exists());
+    }
+
+    fn run_quick(app: &mut ComboForgeApp, ctx: &egui::Context) -> String {
+        crate::views::quick::start_processing(app, ctx);
+        assert!(app.quick.running);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.quick.running && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            app.poll_tasks(ctx);
+        }
+        assert!(!app.quick.running, "quick run did not finish");
+        assert!(app.quick.last_error.is_none(), "{:?}", app.quick.last_error);
+        let out = app.quick.last_output.clone().expect("output path");
+        std::fs::read_to_string(&out).unwrap()
+    }
+
+    #[test]
+    fn quick_processing_writes_output_and_log() {
+        let (mut app, dir) = test_app();
+        app.cfg.pipeline.strip_url_prefix = true;
+        let input = dir.path().join("in.txt");
+        std::fs::write(
+            &input,
+            "https://site.com:alice@example.com:Summer2024\nbob:qwerty123\n",
+        )
+        .unwrap();
+        app.quick.input_file = input.to_string_lossy().to_string();
+        app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
+        app.quick.output_filename = "cleaned.txt".into();
+        let ctx = egui::Context::default();
+        let text = run_quick(&mut app, &ctx);
+        assert!(text.contains("alice@example.com:Summer2024"), "{text}");
+        assert!(text.contains("bob:qwerty123"), "{text}");
+        let log = lock(&app.quick.log).clone();
+        assert!(log.iter().any(|l| l.starts_with("Starting processing:")));
+        assert!(log.iter().any(|l| l.starts_with("Processing complete.")));
+    }
+
+    #[test]
+    fn quick_email_variants_bare_only() {
+        let (mut app, dir) = test_app();
+        let input = dir.path().join("in.txt");
+        std::fs::write(&input, "bob:qwerty123\nalice@company.com:Summer2024\n").unwrap();
+        app.quick.input_file = input.to_string_lossy().to_string();
+        app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
+        app.quick.output_filename = "cleaned.txt".into();
+        app.quick.email_variants = true;
+        app.quick.email_variants_all = false;
+        let ctx = egui::Context::default();
+        let text = run_quick(&mut app, &ctx);
+        assert!(text.contains("bob@gmail.com:qwerty123"), "{text}");
+        assert!(text.contains("bob@outlook.com:qwerty123"), "{text}");
+        assert!(!text.contains("bob:qwerty123\n"), "{text}");
+        assert!(text.contains("alice@company.com:Summer2024"), "{text}");
+        assert!(!text.contains("alice@gmail.com"), "{text}");
+    }
+
+    #[test]
+    fn quick_email_variants_all_expands_existing_emails() {
+        let (mut app, dir) = test_app();
+        let input = dir.path().join("in.txt");
+        std::fs::write(&input, "bob:qwerty123\nalice@company.com:Summer2024\n").unwrap();
+        app.quick.input_file = input.to_string_lossy().to_string();
+        app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
+        app.quick.output_filename = "cleaned.txt".into();
+        app.quick.email_variants = false;
+        app.quick.email_variants_all = true;
+        let ctx = egui::Context::default();
+        let text = run_quick(&mut app, &ctx);
+        assert!(text.contains("bob@gmail.com:qwerty123"), "{text}");
+        assert!(text.contains("bob@outlook.com:qwerty123"), "{text}");
+        assert!(text.contains("alice@company.com:Summer2024"), "{text}");
+        assert!(text.contains("alice@gmail.com:Summer2024"), "{text}");
+        assert!(text.contains("alice@outlook.com:Summer2024"), "{text}");
     }
 }

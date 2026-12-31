@@ -349,6 +349,133 @@ pub fn shared_result() -> Shared<Option<std::result::Result<String, String>>> {
     shared(None)
 }
 
+/// Joins the selected output directory and filename into the final output path.
+pub fn quick_output_path(dir: &str, filename: &str) -> PathBuf {
+    let name = filename.trim();
+    let dir = dir.trim();
+    if dir.is_empty() {
+        PathBuf::from(name)
+    } else {
+        Path::new(dir).join(name)
+    }
+}
+
+/// Runs the simple Quick clean workflow on a worker thread: one input file to
+/// one output file, with progress snapshots and a line-oriented log.
+pub fn spawn_quick(
+    ctx: egui::Context,
+    cfg: Config,
+    store: Option<Arc<Store>>,
+    input_file: PathBuf,
+    output_path: PathBuf,
+    state: &mut crate::state::QuickState,
+) {
+    state.running = true;
+    state.started = Some(Instant::now());
+    state.last_error = None;
+    state.last_output = None;
+    state.cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *lock(&state.progress) = None;
+    *lock(&state.outcome) = None;
+    {
+        let mut log = lock(&state.log);
+        log.clear();
+        log.push(format!("Starting processing: {}", input_file.display()));
+    }
+
+    let cancel = state.cancel.clone();
+    let progress = state.progress.clone();
+    let log = state.log.clone();
+    let outcome = state.outcome.clone();
+    let ctx_progress = ctx.clone();
+    let ctx_done = ctx.clone();
+    let output_for_req = output_path.clone();
+    let label = input_file
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| "dataset".to_string());
+
+    let log_progress = log.clone();
+    let progress_fn: cf_pipeline::ProgressFn = Arc::new(move |p: ProgressSnapshot| {
+        let mut log = lock(&log_progress);
+        let last_logged = log
+            .iter()
+            .rev()
+            .find_map(|l| l.strip_prefix("Processed ").and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<u64>().ok()))
+            .unwrap_or(0);
+        if p.lines_in >= last_logged + 1000 {
+            log.push(format!("Processed {} lines...", p.lines_in));
+        }
+        if p.phase == "done" {
+            log.push(format!("Processed {} lines...", p.lines_in));
+        }
+        *lock(&progress) = Some(p);
+        ctx_progress.request_repaint();
+    });
+
+    let spawned = std::thread::Builder::new()
+        .name("cf-gui-quick".into())
+        .spawn(move || {
+            let req = RunRequest {
+                label: label.clone(),
+                inputs: vec![input_file.to_string_lossy().to_string()],
+                output: Some(output_for_req.clone()),
+                format: None,
+                resume: false,
+                record_store: true,
+                cancelled_out: None,
+            };
+            let res = run_once_with_cancel(Arc::new(cfg), store, req, Some(progress_fn), cancel);
+            let out = match res {
+                Ok(rep) => {
+                    let report_text = render_text_report(&rep.stats, &rep.label);
+                    let final_path = rep.output_paths.first().cloned().unwrap_or(output_for_req.clone());
+                    {
+                        let mut log = lock(&log);
+                        if rep.cancelled {
+                            log.push(format!("Processing cancelled. Partial output: {}", final_path.display()));
+                        } else {
+                            log.push(format!("Processing complete. Output written to: {}", final_path.display()));
+                        }
+                        log.push(format!(
+                            "input lines: {} | clean combos: {} | output lines: {} | duplicates: {} | invalid: {} | elapsed: {} ms",
+                            rep.stats.total_input,
+                            rep.stats.cleaned_combos,
+                            rep.stats.output_lines,
+                            rep.stats.duplicates_removed,
+                            rep.stats.dropped_invalid,
+                            rep.stats.elapsed_ms
+                        ));
+                    }
+                    tracing::info!(
+                        "quick clean finished: {} -> {} ({} lines)",
+                        rep.label,
+                        final_path.display(),
+                        rep.stats.output_lines
+                    );
+                    Ok(crate::state::QuickOutcome {
+                        output: final_path,
+                        report_text,
+                        stats: rep.stats.clone(),
+                        cancelled: rep.cancelled,
+                    })
+                }
+                Err(e) => {
+                    lock(&log).push(format!("Error: {e}"));
+                    tracing::error!("quick clean failed: {e}");
+                    Err(e.to_string())
+                }
+            };
+            *lock(&outcome) = Some(out);
+            ctx_done.request_repaint();
+        });
+    if let Err(e) = spawned {
+        state.running = false;
+        state.last_error = Some(format!("could not start processing thread: {e}"));
+        *lock(&state.outcome) = Some(Err(format!("could not start processing thread: {e}")));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
