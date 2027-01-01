@@ -366,7 +366,7 @@ pub fn spawn_quick(
     ctx: egui::Context,
     cfg: Config,
     store: Option<Arc<Store>>,
-    input_file: PathBuf,
+    inputs: Vec<String>,
     output_path: PathBuf,
     state: &mut crate::state::QuickState,
 ) {
@@ -380,7 +380,11 @@ pub fn spawn_quick(
     {
         let mut log = lock(&state.log);
         log.clear();
-        log.push(format!("Starting processing: {}", input_file.display()));
+        log.push(format!("Starting processing: {} input(s)", inputs.len()));
+        for i in &inputs {
+            log.push(format!("  input: {i}"));
+        }
+        log.push(format!("  output: {}", output_path.display()));
     }
 
     let cancel = state.cancel.clone();
@@ -390,9 +394,14 @@ pub fn spawn_quick(
     let ctx_progress = ctx.clone();
     let ctx_done = ctx.clone();
     let output_for_req = output_path.clone();
-    let label = input_file
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
+    let label = inputs
+        .first()
+        .map(|s| {
+            Path::new(s)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| s.clone())
+        })
         .unwrap_or_else(|| "dataset".to_string());
 
     let log_progress = log.clone();
@@ -418,7 +427,7 @@ pub fn spawn_quick(
         .spawn(move || {
             let req = RunRequest {
                 label: label.clone(),
-                inputs: vec![input_file.to_string_lossy().to_string()],
+                inputs: inputs.clone(),
                 output: Some(output_for_req.clone()),
                 format: None,
                 resume: false,

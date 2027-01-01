@@ -25,12 +25,16 @@ CLI and terminal console: `cf-pipeline`, `cf-store`, `cf-parse`, `cf-archive`,
 
 ## Views
 ### Quick clean
-The default tab mirrors the classic simple form: **Select Input File**, **Select Output
-Directory**, **Output Filename**, a green progress bar, **Start Processing** (with
-Cancel while running) and a **Show Log / Hide Log** toggle. The log shows live
-"Processed N lines..." updates, the completion line with the final output path and a
-one-line summary (input lines, clean combos, output lines, duplicates, invalid, elapsed).
-The output filename is pre-filled as `<input-stem>-cleaned.txt` when a file is picked.
+The default tab mirrors the classic simple form while accepting the full A–Z input
+range: **Select Input Files** (multi-select, any file type), **Select Input Folder**,
+a manual path/glob entry with Add, drag-and-drop onto the window, a removable input
+list, **Select Output Directory**, **Output Filename**, a green progress bar, **Start
+Processing** (with Cancel while running) and a **Show Log / Hide Log** toggle. Inputs
+can be txt, csv, json, zip, rar, 7z, tar, gz, bz2, xz, zst, folders or globs such as
+`dumps/*.zip`. The log shows live "Processed N lines..." updates, the completion line
+with the final output path and a one-line summary (input lines, clean combos, output
+lines, duplicates, invalid, elapsed). The output filename is pre-filled as
+`<input-stem>-cleaned.txt` for a single file or `cleaned.txt` otherwise.
 Two checkboxes control email expansion: **Add common email addresses for bare usernames
 (username:password)** and **Add common email addresses for ALL lines (expand existing
 emails too)**. The tab uses the saved configuration for everything else; every advanced
