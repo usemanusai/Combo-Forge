@@ -1,4 +1,4 @@
-# combo-forge v4.4.0
+# combo-forge v4.4.1
 
 Rust workspace that replaces `combo_cleaner.py`: streaming, multi-file/archive ingestion,
 SQLite ledger, resumable runs, Telegram live pipeline, HTTP status/control API.
@@ -92,7 +92,9 @@ entry and byte caps), or piped stdin.
   depth 6, 2M entries, 400 GiB expansion cap, binary sniff-and-skip. 7z extraction is
   confined: absolute and `..` entry names are rejected and every destination is checked
   against the extraction root.
-- Parsing: URL/www./user:pass@host stripping, ": | ; TAB ," delimiter auto-detect,
+- Parsing: URL/www./user:pass@host stripping, leading `host:user:pass` prefixes
+  (e.g. `app.example.com:user:pass` or `app.example.com:email:pass`, with optional
+  port) stripped to `user:pass`, ": | ; TAB ," delimiter auto-detect,
   UTF-16/BOM, unicode ZW/BOM strip, colon passwords, metadata junk rejection
   (Profile:Default), custom regex mode, include/exclude regex. Email expansion:
   `--email-variants` adds common email domains for bare `username:password` lines;

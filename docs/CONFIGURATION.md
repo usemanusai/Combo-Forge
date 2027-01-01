@@ -35,6 +35,10 @@ is built; bad patterns fail fast with a named error.
 - Domain filters (`filter_domains`, `allow_domains`) match the domain part after
   `@` of the original login. Generated email variants (`email_variants = true` or
   `email_variants_all = true`) are not re-filtered against these lists.
+- Leading host prefixes are stripped before parsing: `host:user:pass` and
+  `host:email:pass` lines (including `host:port:user:pass`) become `user:pass`, while
+  dotted usernames such as `john.smith:pa:ss:word` keep their colon password. Logins
+  that still look like hostnames are never expanded with email domains.
 - `email_variants = true` expands bare `username:password` logins into one line per
   common email domain (gmail.com, outlook.com, hotmail.com, yahoo.com, icloud.com,
   aol.com, proton.me, protonmail.com, live.com, msn.com, gmx.com, mail.com, zoho.com,

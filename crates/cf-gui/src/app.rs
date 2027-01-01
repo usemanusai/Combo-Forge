@@ -962,6 +962,28 @@ mod tests {
     }
 
     #[test]
+    fn quick_host_prefixed_lines_expand_real_login() {
+        let (mut app, dir) = test_app();
+        let input = dir.path().join("in.txt");
+        std::fs::write(
+            &input,
+            "app.1pfoxy.com:524226:AaAa123123\napp.1pfoxy.com:cha91lba1@gmail.com:NebunMoss14\napp.1pfoxy.com:dennuita@gmail.com:pRGE8SKtHgW2A.S\n",
+        )
+        .unwrap();
+        app.quick.inputs = vec![input.to_string_lossy().to_string()];
+        app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
+        app.quick.output_filename = "cleaned.txt".into();
+        app.quick.email_variants_all = true;
+        let ctx = egui::Context::default();
+        let text = run_quick(&mut app, &ctx);
+        assert!(text.contains("524226@gmail.com:AaAa123123"), "{text}");
+        assert!(text.contains("cha91lba1@gmail.com:NebunMoss14"), "{text}");
+        assert!(text.contains("cha91lba1@outlook.com:NebunMoss14"), "{text}");
+        assert!(text.contains("dennuita@gmail.com:pRGE8SKtHgW2A.S"), "{text}");
+        assert!(!text.contains("app.1pfoxy.com@gmail.com"), "{text}");
+    }
+
+    #[test]
     fn quick_email_variants_all_expands_existing_emails() {
         let (mut app, dir) = test_app();
         let input = dir.path().join("in.txt");
