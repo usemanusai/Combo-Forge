@@ -1,4 +1,4 @@
-# combo-forge v4.3.0
+# combo-forge v4.4.0
 
 Rust workspace that replaces `combo_cleaner.py`: streaming, multi-file/archive ingestion,
 SQLite ledger, resumable runs, Telegram live pipeline, HTTP status/control API.
@@ -14,10 +14,13 @@ SQLite ledger, resumable runs, Telegram live pipeline, HTTP status/control API.
 `combo-forge-gui.exe` is a standalone native desktop application (egui 0.38 / eframe,
 OpenGL backend, static MSVC runtime) that covers every feature of the CLI and console:
 
-- **Quick clean** — the simple one-file workflow as its own tab (opens first): Select
-  Input File, Select Output Directory, Output Filename, two email-expansion checkboxes
-  (bare usernames only / ALL lines including existing emails), green progress bar,
-  Start Processing, Cancel and a Show/Hide Log toggle with live progress lines.
+- **Quick clean** — the simple workflow as its own tab (opens first): Select Input
+  Files (multiple files of any type), Select Input Folder, manual path/glob entry and
+  drag-and-drop, Select Output Directory, Output Filename, two email-expansion
+  checkboxes (bare usernames only / ALL lines including existing emails), green
+  progress bar, Start Processing, Cancel and a Show/Hide Log toggle with live progress
+  lines. Accepts txt, csv, json, zip, rar, 7z, tar, gz, bz2, xz, zst, folders and
+  globs — the same A–Z input handling as the Run pipeline tab.
 - **Overview** — totals (runs, credentials, inbox), active task status, quick actions,
   recent runs, workspace summary and a live log preview.
 - **Run pipeline** — inputs (files, folders, globs, drag-and-drop), output path/format,

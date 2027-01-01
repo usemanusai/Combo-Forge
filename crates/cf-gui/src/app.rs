@@ -650,11 +650,18 @@ impl ComboForgeApp {
                 .collect()
         });
         if !dropped.is_empty() {
-            for p in dropped {
-                self.run_form.add_input(&p.to_string_lossy());
+            if self.view == View::Quick {
+                for p in dropped {
+                    crate::views::quick::add_quick_input(self, &p.to_string_lossy());
+                }
+                self.notify("files added to quick clean inputs", ToastKind::Info);
+            } else {
+                for p in dropped {
+                    self.run_form.add_input(&p.to_string_lossy());
+                }
+                self.view = View::Run;
+                self.notify("files added to run inputs", ToastKind::Info);
             }
-            self.view = View::Run;
-            self.notify("files added to run inputs", ToastKind::Info);
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
@@ -789,12 +796,15 @@ mod tests {
     fn quick_start_requires_input_dir_and_filename() {
         let (mut app, _dir) = test_app();
         let ctx = egui::Context::default();
-        app.quick.input_file = "missing.txt".into();
+        app.quick.inputs = vec!["missing.txt".into()];
         app.quick.output_dir = "out".into();
         app.quick.output_filename = "cleaned.txt".into();
         crate::views::quick::start_processing(&mut app, &ctx);
         assert!(!app.quick.running);
         assert!(app.quick.last_error.is_none());
+        app.quick.inputs.clear();
+        crate::views::quick::start_processing(&mut app, &ctx);
+        assert!(!app.quick.running);
     }
 
     #[test]
@@ -867,7 +877,7 @@ mod tests {
             "https://site.com:alice@example.com:Summer2024\nbob:qwerty123\n",
         )
         .unwrap();
-        app.quick.input_file = input.to_string_lossy().to_string();
+        app.quick.inputs = vec![input.to_string_lossy().to_string()];
         app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
         app.quick.output_filename = "cleaned.txt".into();
         let ctx = egui::Context::default();
@@ -880,11 +890,64 @@ mod tests {
     }
 
     #[test]
+    fn quick_accepts_multiple_files_and_folders() {
+        let (mut app, dir) = test_app();
+        let a = dir.path().join("a.txt");
+        let b = dir.path().join("b.txt");
+        std::fs::write(&a, "alice@x.com:pw1\n").unwrap();
+        std::fs::write(&b, "bob@y.com:pw2\n").unwrap();
+        let folder = dir.path().join("more");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("c.txt"), "carol@z.com:pw3\n").unwrap();
+        app.quick.inputs = vec![
+            a.to_string_lossy().to_string(),
+            b.to_string_lossy().to_string(),
+            folder.to_string_lossy().to_string(),
+        ];
+        app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
+        app.quick.output_filename = "cleaned.txt".into();
+        let ctx = egui::Context::default();
+        let text = run_quick(&mut app, &ctx);
+        assert!(text.contains("alice@x.com:pw1"), "{text}");
+        assert!(text.contains("bob@y.com:pw2"), "{text}");
+        assert!(text.contains("carol@z.com:pw3"), "{text}");
+    }
+
+    #[test]
+    fn quick_accepts_globs() {
+        let (mut app, dir) = test_app();
+        let dumps = dir.path().join("dumps");
+        std::fs::create_dir_all(&dumps).unwrap();
+        std::fs::write(dumps.join("one.txt"), "alice@x.com:pw1\n").unwrap();
+        std::fs::write(dumps.join("two.txt"), "bob@y.com:pw2\n").unwrap();
+        app.quick.inputs = vec![format!("{}/*.txt", dumps.to_string_lossy())];
+        app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
+        app.quick.output_filename = "cleaned.txt".into();
+        let ctx = egui::Context::default();
+        let text = run_quick(&mut app, &ctx);
+        assert!(text.contains("alice@x.com:pw1"), "{text}");
+        assert!(text.contains("bob@y.com:pw2"), "{text}");
+    }
+
+    #[test]
+    fn quick_rejects_output_equal_to_input() {
+        let (mut app, dir) = test_app();
+        let input = dir.path().join("in.txt");
+        std::fs::write(&input, "alice@x.com:pw1\n").unwrap();
+        app.quick.inputs = vec![input.to_string_lossy().to_string()];
+        app.quick.output_dir = dir.path().to_string_lossy().to_string();
+        app.quick.output_filename = "in.txt".into();
+        let ctx = egui::Context::default();
+        crate::views::quick::start_processing(&mut app, &ctx);
+        assert!(!app.quick.running);
+    }
+
+    #[test]
     fn quick_email_variants_bare_only() {
         let (mut app, dir) = test_app();
         let input = dir.path().join("in.txt");
         std::fs::write(&input, "bob:qwerty123\nalice@company.com:Summer2024\n").unwrap();
-        app.quick.input_file = input.to_string_lossy().to_string();
+        app.quick.inputs = vec![input.to_string_lossy().to_string()];
         app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
         app.quick.output_filename = "cleaned.txt".into();
         app.quick.email_variants = true;
@@ -903,7 +966,7 @@ mod tests {
         let (mut app, dir) = test_app();
         let input = dir.path().join("in.txt");
         std::fs::write(&input, "bob:qwerty123\nalice@company.com:Summer2024\n").unwrap();
-        app.quick.input_file = input.to_string_lossy().to_string();
+        app.quick.inputs = vec![input.to_string_lossy().to_string()];
         app.quick.output_dir = dir.path().join("out").to_string_lossy().to_string();
         app.quick.output_filename = "cleaned.txt".into();
         app.quick.email_variants = false;

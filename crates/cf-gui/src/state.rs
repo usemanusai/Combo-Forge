@@ -94,7 +94,8 @@ pub struct QuickOutcome {
 }
 
 pub struct QuickState {
-    pub input_file: String,
+    pub inputs: Vec<String>,
+    pub input_entry: String,
     pub output_dir: String,
     pub output_filename: String,
     pub email_variants: bool,
@@ -113,7 +114,8 @@ pub struct QuickState {
 impl Default for QuickState {
     fn default() -> Self {
         Self {
-            input_file: String::new(),
+            inputs: Vec::new(),
+            input_entry: String::new(),
             output_dir: String::new(),
             output_filename: String::new(),
             email_variants: false,

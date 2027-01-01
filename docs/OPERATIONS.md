@@ -33,7 +33,7 @@ exit..." when launched in its own console window (`COMBO_FORGE_NO_PAUSE=1` disab
 pause). Pass `--interactive` (`-i`) to force the console menu.
 
 ## Health
-- GET /health (no auth) -> {"status":"ok","version":"4.3.0","port":...}
+- GET /health (no auth) -> {"status":"ok","version":"4.4.0","port":...}
 - GET /api/status -> inbox + totals + last runs
 - GET /api/runs?limit=20
 - GET /api/runs/{id}
