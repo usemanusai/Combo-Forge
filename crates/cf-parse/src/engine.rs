@@ -65,6 +65,89 @@ const RE_HOST_SEG: &str = r"^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[A-Za-z0-9]
 const RE_HOST_TAIL: &str = r"(?i)^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63})(?::\d{1,5})?(?:/\S*)?$";
 const RE_HOST_PICK: &str = r"(?i)([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,63})";
 
+/// Common generic TLDs used to tell a leading `host:` prefix apart from a
+/// dotted username such as `john.smith`. Two-letter TLDs (country codes) are
+/// always treated as hosts.
+const COMMON_TLDS: &[&str] = &[
+    "com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "pro", "mobi", "io", "ai",
+    "co", "app", "dev", "xyz", "online", "site", "store", "shop", "club", "top", "live", "life",
+    "world", "today", "email", "tech", "cloud", "host", "website", "space", "fun", "icu", "vip",
+    "cc", "tv", "me", "link", "click", "page", "blog", "wiki", "news", "media", "agency",
+    "digital", "solutions", "services", "systems", "network", "software", "tools", "works",
+    "zone", "city", "team", "group", "company", "business", "market", "sale", "deals",
+    "download", "stream", "video", "music", "photo", "pics", "art", "design", "studio", "games",
+    "game", "play", "bet", "casino", "poker", "win", "one", "plus", "best", "first", "new",
+    "now", "love", "family", "home", "house", "garden", "farm", "food", "cafe", "bar", "pub",
+    "beer", "wine", "pizza", "recipes", "kitchen", "fashion", "shoes", "jewelry", "watch",
+    "auto", "cars", "bike", "travel", "hotel", "tours", "flights", "holiday", "beach", "ski",
+    "golf", "fitness", "yoga", "health", "care", "clinic", "dental", "doctor", "hospital",
+    "pharmacy", "insurance", "finance", "bank", "credit", "loans", "money", "cash", "capital",
+    "fund", "invest", "trading", "exchange", "crypto", "bitcoin", "wallet", "pay", "tax", "legal",
+    "law", "attorney", "accountant", "realty", "estate", "rentals", "properties", "construction",
+    "builders", "plumbing", "electrician", "cleaning", "repair", "glass", "paint", "roofing",
+    "moving", "delivery", "taxi", "limo", "truck", "transport", "logistics", "shipping",
+    "freight", "express", "courier", "mail", "post", "support", "help", "chat", "social",
+    "dating", "photos", "gallery", "review", "reviews", "guide", "directory", "list", "lists",
+    "search", "engine", "hosting", "domain", "domains", "server", "servers", "data", "database",
+    "analytics", "report", "reports", "academy", "school", "college", "university", "courses",
+    "training", "coach", "consulting", "management", "partners", "ventures", "holdings",
+    "international", "global", "worldwide", "center", "central", "direct", "easy", "fast",
+    "quick", "smart", "simple", "super", "ultra", "mega", "prime", "elite", "premium", "gold",
+    "silver", "diamond", "platinum", "red", "blue", "green", "black", "white", "pink", "orange",
+    "yellow", "purple", "brown", "gray", "grey", "cool", "nice", "happy", "lucky", "star",
+    "stars", "sun", "moon", "sky", "earth", "fire", "water", "air", "ice", "snow", "rain",
+    "storm", "wind", "forest", "river", "lake", "sea", "ocean", "mountain", "hill", "valley",
+    "field", "park", "road", "street", "avenue", "place", "point", "spot", "hub", "port",
+    "gate", "bridge", "tower", "castle", "palace", "villa", "cabin", "lodge", "resort", "spa",
+    "salon", "workshop", "factory", "industry", "industrial", "energy", "solar", "power",
+    "electric", "gas", "oil", "mining", "metal", "steel", "iron", "wood", "stone", "paper",
+    "plastic", "textile", "beauty", "cosmetics", "perfume", "watches", "bags", "clothes",
+    "clothing", "apparel", "sports", "sport", "football", "soccer", "basketball", "tennis",
+    "hockey", "baseball", "racing", "bets", "lottery", "prize", "award", "awards", "tickets",
+    "events", "party", "wedding", "gift", "gifts", "flowers", "cards", "toys", "kids", "baby",
+    "pets", "dog", "cat", "vet", "vets", "animals", "birds", "fish", "horses", "coffee", "tea",
+    "juice", "milk", "bread", "meat", "fruit", "vegetables", "organic", "fresh", "tasty",
+    "yummy", "cooking", "chef", "restaurant", "menu", "dining", "lunch", "dinner", "breakfast",
+    "brunch", "snack", "candy", "chocolate", "cake", "bakery", "butcher", "deli", "mall",
+    "outlet", "boutique", "brand", "brands", "discount", "coupons", "cheap", "auction", "bid",
+    "bids", "buy", "sell", "trade", "trades", "swap", "rent", "lease", "loan", "debt", "banking",
+    "financial", "investing", "stocks", "bonds", "funds", "wealth", "rich", "profit", "income",
+    "salary", "jobs", "job", "career", "careers", "work", "works", "hiring", "hire", "resume",
+    "cv", "office", "offices", "desk", "meeting", "conference", "event", "ticket", "tour",
+    "trip", "trips", "flight", "fly", "airport", "airline", "cruise", "cruises", "ship", "ships",
+    "boat", "boats", "yacht", "yachts", "car", "autos", "motor", "motors", "bikes", "bicycle",
+    "scooter", "cab", "bus", "buses", "train", "trains", "rail", "metro", "subway", "tram",
+    "cargo", "messaging", "call", "calls", "phone", "phones", "mobile", "mobiles", "cell",
+    "wireless", "telecom", "networks", "internet", "web", "webs", "sites", "pages", "blogs",
+    "press", "videos", "film", "films", "movie", "movies", "cinema", "theater", "theatre",
+    "songs", "song", "radio", "television", "streams", "show", "shows", "plays", "gaming",
+    "esports", "teams", "clubs", "league", "cup", "match", "matches", "score", "scores", "fan",
+    "fans", "betting", "slots", "lotto", "wins", "winner", "prizes", "styles", "healthy", "fit",
+    "gym", "diet", "weight", "medical", "med", "doctors", "clinics", "hospitals", "dentist",
+    "drugs", "drug", "vision", "eye", "eyes", "hearing", "therapy", "therapist", "counseling",
+    "coaching", "schools", "colleges", "universities", "academies", "education", "learning",
+    "learn", "course", "class", "classes", "lesson", "lessons", "tutor", "tutors", "study",
+    "studies", "exam", "exams", "test", "tests", "degree", "degrees", "diploma", "certification",
+    "trainer", "trainers", "book", "books", "library", "libraries", "read", "reading", "write",
+    "writing", "author", "authors", "publish", "publishing", "print", "printing", "designs",
+    "designer", "designers", "arts", "artist", "artists", "galleries", "museum", "museums",
+    "photography", "photographer", "picture", "pictures", "image", "images", "audio", "sound",
+    "sounds", "studios", "production", "productions", "agencies", "companies", "businesses",
+    "enterprise", "enterprises", "corp", "corporation", "groups", "technologies", "technology",
+    "hardware", "local", "town", "village", "region", "country", "state", "nation", "national",
+    "community", "friends", "friend", "families", "homes", "houses", "property", "realestate",
+    "estates", "rental", "apartments", "apartment", "condos", "condo", "villas", "cabins",
+    "hotels", "motel", "motels", "resorts", "spas", "tourism", "vacation", "vacations",
+    "holidays", "beaches", "island", "islands", "mountains", "forests", "rivers", "lakes",
+    "oceans", "nature", "eco", "diamonds", "jewellery", "shoe", "bag", "fragrance", "babies",
+    "dogs", "cats", "animal", "farms", "gardens", "foods", "restaurants", "cafes", "bars",
+    "pubs", "wines", "recipe", "kitchens", "chefs", "catering", "menus", "snacks", "cakes",
+    "markets", "shops", "stores", "malls", "outlets", "deal", "discounts", "coupon", "auctions",
+    "credits", "banks", "investment", "investments", "stock", "bond", "profits", "salaries",
+    "resumes", "desks", "meetings", "conferences", "parties", "weddings", "flower", "card",
+    "bicycles", "taxis", "limos", "trucks",
+];
+
 /// "auto" | "colon" | "pipe" | "tab" | "semicolon" | "comma" | single char
 pub fn parse_delim(s: &str) -> Option<char> {
     match s.trim().to_ascii_lowercase().as_str() {
@@ -412,6 +495,21 @@ impl Parser {
         !seg.is_empty() && !seg.contains('@') && self.host_seg_re.is_match(seg)
     }
 
+    /// True when `seg` is a hostname/domain that should be treated as a leading
+    /// `host:` prefix (e.g. `app.1pfoxy.com`), as opposed to a dotted username
+    /// such as `john.smith`.
+    fn looks_like_hostname_prefix(&self, seg: &str) -> bool {
+        if seg.is_empty() || seg.contains('@') || !self.host_seg_re.is_match(seg) {
+            return false;
+        }
+        let dots = seg.matches('.').count();
+        if dots >= 2 {
+            return true;
+        }
+        let tld = seg.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        tld.len() == 2 || COMMON_TLDS.contains(&tld.as_str())
+    }
+
     fn clean_scheme_token(&self, tok: &str) -> String {
         let body = self.scheme_re.replace(tok, "").to_string();
         // A) scheme://user:pass@host[:port][/path]
@@ -508,6 +606,19 @@ impl Parser {
             }
         }
         if let Some(c) = cand {
+            let segs: Vec<&str> = c.split(':').collect();
+            if segs.len() >= 3 && self.looks_like_hostname_prefix(segs[0]) {
+                let mut drop = 1usize;
+                if segs.len() >= 4 && !segs[1].is_empty() && segs[1].chars().all(|ch| ch.is_ascii_digit()) {
+                    drop = 2;
+                }
+                if segs.len() > drop + 1 {
+                    let rest = segs[drop..].join(":");
+                    if let Some((u, p)) = rest.split_once(':') {
+                        return (Some((u.to_string(), p.to_string())), urls);
+                    }
+                }
+            }
             if let Some((u, p)) = c.split_once(':') {
                 return (Some((u.to_string(), p.to_string())), urls);
             }
@@ -578,6 +689,9 @@ impl Parser {
     ///   logins are expanded by replacing their domain, and the original line is
     ///   kept when its domain is not one of the common domains.
     pub fn expand_entries(&self, cred: &Credential) -> Vec<String> {
+        if self.looks_like_hostname_prefix(&cred.login) {
+            return vec![cred.line()];
+        }
         if self.email_variants_all {
             return expand_all_domains(cred);
         }
@@ -734,6 +848,37 @@ mod tests {
         assert_eq!(p.source_host("https://john.smith:pw@real.example").as_deref(), Some("real.example"));
         assert_eq!(p.source_host("www.site.com/a/b/alice@example.com:pw").as_deref(), Some("site.com"));
         assert_eq!(p.source_host("https://site.com/path:dave:pa:ss:word").as_deref(), Some("site.com"));
+    }
+
+    #[test]
+    fn host_prefixed_lines_are_stripped() {
+        let p = parser();
+        let c = p.parse_line("app.1pfoxy.com:524226:AaAa123123").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("524226", "AaAa123123"));
+        let c = p.parse_line("app.1pfoxy.com:cha91lba1@gmail.com:NebunMoss14").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("cha91lba1@gmail.com", "NebunMoss14"));
+        let c = p.parse_line("app.1pfoxy.com:dennuita@gmail.com:pRGE8SKtHgW2A.S").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("dennuita@gmail.com", "pRGE8SKtHgW2A.S"));
+        let c = p.parse_line("site.com:8080:user:pass").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("user", "pass"));
+        let c = p.parse_line("john.smith:pa:ss:word").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("john.smith", "pa:ss:word"));
+        let c = p.parse_line("dave:pa:ss:word").credential.unwrap();
+        assert_eq!((c.login.as_str(), c.password.as_str()), ("dave", "pa:ss:word"));
+    }
+
+    #[test]
+    fn email_variants_skip_hostname_logins() {
+        let opts = PipelineOptions { email_variants: true, ..PipelineOptions::default() };
+        let p = Parser::new(opts).unwrap();
+        let host = Credential { login: "app.1pfoxy.com".into(), password: "secret".into() };
+        assert_eq!(p.expand_entries(&host), vec!["app.1pfoxy.com:secret".to_string()]);
+        let opts = PipelineOptions { email_variants_all: true, ..PipelineOptions::default() };
+        let p = Parser::new(opts).unwrap();
+        assert_eq!(p.expand_entries(&host), vec!["app.1pfoxy.com:secret".to_string()]);
+        let dotted = Credential { login: "john.smith".into(), password: "secret".into() };
+        let exp = p.expand_entries(&dotted);
+        assert!(exp.contains(&"john.smith@gmail.com:secret".to_string()));
     }
 
     #[test]
